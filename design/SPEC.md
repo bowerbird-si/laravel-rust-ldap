@@ -13,11 +13,12 @@
 
 - **Escaping (`escape.rs`)**:
   - `escape_filter_value`, `escape_filter_with_ignore`, `escape_dn_value`, `escape_dn_with_ignore`, `escape_dn_and_filter`, `escape_value`, `escape_bytes`, `unescape_hex`, `unescape_hex_bytes`.
-  - Matches PHP `ldap_escape` (`LDAP_ESCAPE_FILTER = 1`, `LDAP_ESCAPE_DN = 2`, `flags = 0` all-bytes) and `LdapRecord\Query\EscapedValue`, while hex-escaping control bytes (`< 0x20`, `0x7f`) and non-ASCII UTF-8 bytes (`>= 0x80`) in filter/DN modes.
-  - `render_user_filter(template, username)` safely expands `${user}` and `{user}` placeholders with RFC 4515 filter escaping and enforces balanced filter parentheses and NUL-free input.
+  - Matches PHP ext-ldap `ldap_escape` byte for byte (`LDAP_ESCAPE_FILTER = 1`, `LDAP_ESCAPE_DN = 2`, `flags = 0` all-bytes) and `LdapRecord\Query\EscapedValue`, verified against PHP 8.4 with ext-ldap. Differences: DN mode also escapes NUL (RFC 4514 section 2.4); bytes that are not valid UTF-8 are hex-escaped; a multi-byte character is never split by a partial `ignore` list.
+  - `render_user_filter(template, username)` expands `${user}` and `{user}` in one pass (PHP `strtr` semantics) with RFC 4515 filter escaping; `render_user_filter_hex` reproduces BookStack's all-bytes escaping. Both validate the template alone and the rendered filter with `validate_filter_syntax`.
 - **Distinguished Names (`dn.rs`)**:
   - `DistinguishedName`, `Rdn`, and `DistinguishedNameBuilder`.
-  - RFC 4514 parser handling backslash-escaped metacharacters, `\XX` hex escapes, quoted legacy values, whitespace around `,` and `=`, and case-insensitive attribute type comparison.
+  - RFC 4514 parser following OpenLDAP `ldap_explode_dn`: backslash-escaped metacharacters, `\XX` hex escapes, quoted legacy values, insignificant space/TAB/LF/CR around `,` and `=` (other whitespace is significant), escaped trailing spaces, and case-insensitive attribute type comparison. Relations compare whole RDNs.
+  - `DistinguishedNameBuilder::build` returns an empty DN (and `try_build` an error) for an invalid attribute type.
   - Exposes `components`, `rdns`, `attributes`, `values`, `assoc`, `first_rdn` / `relative`, `first_attribute` / `head`, `first_value` / `name`, `parent`, `is_child_of`, `is_parent_of`, `is_descendant_of` / `in_dn`, `is_ancestor_of`, `is_sibling_of`.
 - **Query Builder (`filter.rs`)**:
   - `QueryBuilder`, `Filter`, `Operator`, `SearchScope`.
@@ -29,10 +30,12 @@
 - **Configuration & Security Defaults (`config.rs`, `transport.rs`, `client.rs`)**:
   - `TlsMode::StartTls` is the default transport mode (mandatory RFC 4511 StartTLS before any bind); `TlsMode::Ldaps` (`ldaps://`) and `TlsMode::Plain` (`ldap://`) are supported.
   - TLS verification is strictly enabled by default using `rustls` (`ring`) with OS + Mozilla `webpki-roots` trust anchors and optional custom PEM CA bundles (`tls_ca_cert_pem` / `tls_ca_cert_path`). Disabling verification requires explicit opt-in via `allow_invalid_certs_for_testing`.
-  - `follow_referrals` defaults to `false`, and referral `ResultEntry` items are skipped rather than followed automatically.
+  - Referrals are never followed (`follow_referrals` is accepted for compatibility and inert); referral `ResultEntry` items are dropped. An `ldap://` host uses StartTLS unless `TlsMode::Plain`; host entries with user information, paths or queries are rejected.
+  - Searches without a limit use `default_size_limit` (1000); `sizeLimitExceeded` keeps the partial results. After an I/O error or timeout the transport drops its connection.
   - **RFC 4513 §5.1.2 empty-password bind guard**: `bind_user`, `authenticate_user`, and `authenticate_query` reject empty/whitespace DNs, empty passwords, and NUL bytes before contacting the transport. Explicit anonymous service binds use `bind_anonymous()`.
-  - **Single-match enforcement**: `find_user` and `find_user_by_filter` fail closed with `LdapError::AmbiguousUser { count }` when more than one entry matches.
-  - **Group resolution**: `user_groups` supports both `memberOf` traversal (bounded recursion depth and cycle detection) and reverse directory search (`member` / `memberUid`).
+  - **Single-match enforcement**: `find_user`, `find_user_by_filter`, `authenticate_user` and `authenticate_query` always request 2 entries and fail closed with `LdapError::AmbiguousUser { count }` when more than one matches.
+  - **Session lock**: clones of an `LdapClient` share one lock; each method holds it for its whole operation, so a login's user bind and service rebind are never interleaved with other operations. A failed rebind closes the connection.
+  - **Group resolution**: `user_groups` supports both `memberOf` traversal (bounded depth, visited-set cycle detection, `max_groups` cap on groups and reads, dangling groups skipped) and reverse directory search (`member` / `memberUid`).
   - **Secret hygiene**: Bind passwords are stored in `Zeroizing<String>`, redacted in all `Debug` implementations, and omitted from all error `Display` outputs.
 
 ## Out of Scope / Deliberate Divergences

@@ -160,6 +160,11 @@
                 "raw": "cn=M\\c3\\bcller,dc=example,dc=com",
                 "is_empty": false,
                 "is_valid": true,
+                "components": [
+                    "cn=Müller",
+                    "dc=example",
+                    "dc=com"
+                ],
                 "attributes": [
                     "cn",
                     "dc",
@@ -172,6 +177,7 @@
                 ],
                 "name": "Müller",
                 "head": "cn",
+                "relative": "cn=Müller",
                 "parent": "dc=example,dc=com"
             }
         },
@@ -340,6 +346,307 @@
             "id": "dn-builder-pop-shift-reverse",
             "out": {
                 "dn": "dc=example,ou=Users,ou=Eng"
+            }
+        },
+        {
+            "id": "dn-raw-utf8",
+            "out": {
+                "raw": "cn=Müller,ou=Zürich,dc=example,dc=com",
+                "is_empty": false,
+                "is_valid": true,
+                "components": [
+                    "cn=Müller",
+                    "ou=Zürich",
+                    "dc=example",
+                    "dc=com"
+                ],
+                "attributes": [
+                    "cn",
+                    "ou",
+                    "dc",
+                    "dc"
+                ],
+                "values": [
+                    "Müller",
+                    "Zürich",
+                    "example",
+                    "com"
+                ],
+                "name": "Müller",
+                "head": "cn",
+                "relative": "cn=Müller",
+                "parent": "ou=Zürich,dc=example,dc=com"
+            }
+        },
+        {
+            "id": "dn-multi-valued-rdn",
+            "out": {
+                "raw": "cn=Jane+sn=Doe,ou=Users,dc=example,dc=com",
+                "is_empty": false,
+                "is_valid": true,
+                "components": [
+                    "cn=Jane\\2bsn\\3dDoe",
+                    "ou=Users",
+                    "dc=example",
+                    "dc=com"
+                ],
+                "attributes": [
+                    "cn",
+                    "ou",
+                    "dc",
+                    "dc"
+                ],
+                "values": [
+                    "Jane+sn=Doe",
+                    "Users",
+                    "example",
+                    "com"
+                ],
+                "name": "Jane+sn=Doe",
+                "head": "cn",
+                "relative": "cn=Jane\\2bsn\\3dDoe",
+                "parent": "ou=Users,dc=example,dc=com"
+            }
+        },
+        {
+            "id": "dn-quoted-value",
+            "out": {
+                "raw": "cn=\"Doe, Jane\",ou=Users,dc=example,dc=com",
+                "is_empty": false,
+                "is_valid": true,
+                "components": [
+                    "cn=Doe\\2c Jane",
+                    "ou=Users",
+                    "dc=example",
+                    "dc=com"
+                ],
+                "attributes": [
+                    "cn",
+                    "ou",
+                    "dc",
+                    "dc"
+                ],
+                "values": [
+                    "Doe, Jane",
+                    "Users",
+                    "example",
+                    "com"
+                ],
+                "name": "Doe, Jane",
+                "head": "cn",
+                "relative": "cn=Doe\\2c Jane",
+                "parent": "ou=Users,dc=example,dc=com"
+            }
+        },
+        {
+            "id": "dn-hexstring-value",
+            "out": {
+                "raw": "cn=#04024869,dc=example,dc=com",
+                "is_empty": false,
+                "is_valid": true,
+                "components": [
+                    "cn=\\2304024869",
+                    "dc=example",
+                    "dc=com"
+                ],
+                "attributes": [
+                    "cn",
+                    "dc",
+                    "dc"
+                ],
+                "values": [
+                    "#04024869",
+                    "example",
+                    "com"
+                ],
+                "name": "#04024869",
+                "head": "cn",
+                "relative": "cn=\\2304024869",
+                "parent": "dc=example,dc=com"
+            }
+        },
+        {
+            "id": "dn-escaped-trailing-space",
+            "out": {
+                "raw": "cn=Jane\\20,dc=example,dc=com",
+                "is_empty": false,
+                "is_valid": true,
+                "components": [
+                    "cn=Jane\\20",
+                    "dc=example",
+                    "dc=com"
+                ],
+                "attributes": [
+                    "cn",
+                    "dc",
+                    "dc"
+                ],
+                "values": [
+                    "Jane ",
+                    "example",
+                    "com"
+                ],
+                "name": "Jane ",
+                "head": "cn",
+                "relative": "cn=Jane\\20",
+                "parent": "dc=example,dc=com"
+            }
+        },
+        {
+            "id": "dn-empty-value-rdn",
+            "out": {
+                "raw": "cn=,dc=example,dc=com",
+                "is_empty": false,
+                "is_valid": true,
+                "components": [
+                    "cn=",
+                    "dc=example",
+                    "dc=com"
+                ],
+                "attributes": [
+                    "cn",
+                    "dc",
+                    "dc"
+                ],
+                "values": [
+                    "",
+                    "example",
+                    "com"
+                ],
+                "name": "",
+                "head": "cn",
+                "relative": "cn=",
+                "parent": "dc=example,dc=com"
+            }
+        },
+        {
+            "id": "dn-escaped-nul",
+            "out": {
+                "raw": "cn=a\\00b,dc=example,dc=com",
+                "is_empty": false,
+                "is_valid": true,
+                "components": [
+                    "cn=a\u0000b",
+                    "dc=example",
+                    "dc=com"
+                ],
+                "attributes": [
+                    "cn",
+                    "dc",
+                    "dc"
+                ],
+                "values": [
+                    "a\u0000b",
+                    "example",
+                    "com"
+                ],
+                "name": "a\u0000b",
+                "head": "cn",
+                "relative": "cn=a\u0000b",
+                "parent": "dc=example,dc=com"
+            }
+        },
+        {
+            "id": "dn-relations-partial-rdn-suffix",
+            "out": {
+                "a_is_child_of_b": false,
+                "a_is_parent_of_b": false,
+                "a_is_descendant_of_b": true,
+                "a_is_ancestor_of_b": false,
+                "a_is_sibling_of_b": false
+            }
+        },
+        {
+            "id": "dn-builder-utf8-and-trim",
+            "out": {
+                "dn": "uid=\\231,cn=Müller\\2c Jürgen,dc=example,dc=com"
+            }
+        },
+        {
+            "id": "dn-escaped-space-before-comma",
+            "out": {
+                "raw": "cn=Jane\\ ,ou=Users\\ ,dc=example,dc=com",
+                "is_empty": false,
+                "is_valid": true,
+                "components": [
+                    "cn=Jane\\20",
+                    "ou=Users\\20",
+                    "dc=example",
+                    "dc=com"
+                ],
+                "attributes": [
+                    "cn",
+                    "ou",
+                    "dc",
+                    "dc"
+                ],
+                "values": [
+                    "Jane ",
+                    "Users ",
+                    "example",
+                    "com"
+                ],
+                "name": "Jane ",
+                "head": "cn",
+                "relative": "cn=Jane\\20",
+                "parent": "ou=Users\\20,dc=example,dc=com"
+            }
+        },
+        {
+            "id": "dn-form-feed-is-significant",
+            "out": {
+                "raw": "cn=Jane\f,dc=example,dc=com",
+                "is_empty": false,
+                "is_valid": true,
+                "components": [
+                    "cn=Jane\f",
+                    "dc=example",
+                    "dc=com"
+                ],
+                "attributes": [
+                    "cn",
+                    "dc",
+                    "dc"
+                ],
+                "values": [
+                    "Jane\f",
+                    "example",
+                    "com"
+                ],
+                "name": "Jane\f",
+                "head": "cn",
+                "relative": "cn=Jane\f",
+                "parent": "dc=example,dc=com"
+            }
+        },
+        {
+            "id": "dn-tabs-and-newlines-around-separators",
+            "out": {
+                "raw": "cn=\tJane\t,\nou=Users\r\n, dc=example,dc=com",
+                "is_empty": false,
+                "is_valid": true,
+                "components": [
+                    "cn=Jane",
+                    "ou=Users",
+                    "dc=example",
+                    "dc=com"
+                ],
+                "attributes": [
+                    "cn",
+                    "ou",
+                    "dc",
+                    "dc"
+                ],
+                "values": [
+                    "Jane",
+                    "Users",
+                    "example",
+                    "com"
+                ],
+                "name": "Jane",
+                "head": "cn",
+                "relative": "cn=Jane",
+                "parent": "ou=Users,dc=example,dc=com"
             }
         }
     ]

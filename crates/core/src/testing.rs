@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Mutex;
 
+use zeroize::Zeroizing;
+
 use crate::entry::LdapEntry;
 use crate::error::{LdapError, Result};
 use crate::transport::{BoxFuture, LdapTransport, SearchRequest};
@@ -38,7 +40,7 @@ pub struct RecordedSearch {
 #[derive(Default)]
 struct MockState {
     /// Lowercased DN -> accepted password.
-    credentials: BTreeMap<String, String>,
+    credentials: BTreeMap<String, Zeroizing<String>>,
     allow_anonymous: bool,
     /// Filter -> entries returned, plus default fallback entries.
     filter_responses: BTreeMap<String, Vec<LdapEntry>>,
@@ -102,7 +104,7 @@ impl MockTransport {
         if let Ok(mut guard) = self.state.lock() {
             guard
                 .credentials
-                .insert(dn.as_ref().to_ascii_lowercase(), password.into());
+                .insert(dn.as_ref().to_ascii_lowercase(), Zeroizing::new(password.into()));
         }
         self
     }
@@ -187,7 +189,7 @@ impl LdapTransport for MockTransport {
                 .map_err(|_| LdapError::Transport("mock transport mutex poisoned".to_owned()))?;
 
             let expected = guard.credentials.get(&dn.to_ascii_lowercase());
-            let ok = expected.is_some_and(|exp| exp == password);
+            let ok = expected.is_some_and(|exp| exp.as_str() == password);
             guard.recorded_binds.push(RecordedBind {
                 dn: Some(dn.to_owned()),
                 anonymous: false,

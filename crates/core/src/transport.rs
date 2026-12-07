@@ -4,7 +4,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use ldap3::{Ldap, LdapConnAsync, LdapConnSettings, Scope, SearchEntry, SearchOptions};
+use ldap3::{Ldap, LdapConnAsync, LdapConnSettings, Scope, SearchEntry, SearchOptions, SearchResult};
 use rustls::RootCertStore;
 use rustls_pki_types::CertificateDer;
 use rustls_pki_types::pem::PemObject;
@@ -58,7 +58,9 @@ pub trait LdapTransport: Send + Sync {
 /// - Strict TLS verification on by default, with optional custom PEM CA certificate support.
 /// - Mandatory RFC 4511 StartTLS before any bind when [`crate::TlsMode::StartTls`] is active.
 /// - Host failover across all configured hosts.
-/// - Referrals are never followed automatically (`ResultEntry::is_ref()` entries are ignored).
+/// - Referrals are never followed (`ResultEntry::is_ref()` entries are dropped).
+/// - One connection, used by one operation at a time. After an I/O error or a timeout the
+///   connection is dropped and the next operation opens a new one (which starts unbound).
 pub struct Ldap3Transport {
     config: LdapConnectionConfig,
     connection: Mutex<Option<Ldap>>,
@@ -123,6 +125,35 @@ impl Ldap3Transport {
         Err(last_err.unwrap_or_else(|| LdapError::Connection("no LDAP endpoints configured".to_owned())))
     }
 
+    async fn simple_bind(&self, dn: &str, password: &str) -> Result<()> {
+        let mut guard = self.connection.lock().await;
+        let ldap = self.ensure_connected(&mut guard).await?;
+        let outcome = ldap
+            .with_timeout(self.config.timeout)
+            .simple_bind(dn, password)
+            .await;
+
+        let res = match outcome {
+            Ok(res) => res,
+            Err(err) => {
+                // The bind state of a connection that failed mid-bind is unknown: drop it.
+                if breaks_connection(&err) {
+                    *guard = None;
+                }
+                return Err(map_ldap3_bind_error(&err));
+            }
+        };
+
+        if res.rc == 0 {
+            Ok(())
+        } else {
+            Err(LdapError::BindFailed {
+                code: Some(res.rc),
+                message: sanitize_server_message(&res.text),
+            })
+        }
+    }
+
     async fn ensure_connected<'a>(&self, guard: &'a mut Option<Ldap>) -> Result<&'a mut Ldap> {
         if guard.is_none() {
             let ldap = self.connect_fresh().await?;
@@ -136,45 +167,11 @@ impl Ldap3Transport {
 
 impl LdapTransport for Ldap3Transport {
     fn bind<'a>(&'a self, dn: &'a str, password: &'a str) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            let mut guard = self.connection.lock().await;
-            let ldap = self.ensure_connected(&mut guard).await?;
-            let res = ldap
-                .with_timeout(self.config.timeout)
-                .simple_bind(dn, password)
-                .await
-                .map_err(|err| map_ldap3_bind_error(&err))?;
-
-            if res.rc == 0 {
-                Ok(())
-            } else {
-                Err(LdapError::BindFailed {
-                    code: Some(res.rc),
-                    message: sanitize_server_message(&res.text),
-                })
-            }
-        })
+        Box::pin(async move { self.simple_bind(dn, password).await })
     }
 
     fn bind_anonymous<'a>(&'a self) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            let mut guard = self.connection.lock().await;
-            let ldap = self.ensure_connected(&mut guard).await?;
-            let res = ldap
-                .with_timeout(self.config.timeout)
-                .simple_bind("", "")
-                .await
-                .map_err(|err| map_ldap3_bind_error(&err))?;
-
-            if res.rc == 0 {
-                Ok(())
-            } else {
-                Err(LdapError::BindFailed {
-                    code: Some(res.rc),
-                    message: sanitize_server_message(&res.text),
-                })
-            }
-        })
+        Box::pin(async move { self.simple_bind("", "").await })
     }
 
     fn search<'a>(&'a self, request: &'a SearchRequest) -> BoxFuture<'a, Result<Vec<LdapEntry>>> {
@@ -200,15 +197,30 @@ impl LdapTransport for Ldap3Transport {
                 request.attributes.iter().map(String::as_str).collect()
             };
 
-            let search_res = ldap
+            let outcome = ldap
                 .with_timeout(self.config.timeout)
                 .with_search_options(opts)
                 .search(&request.base_dn, scope, &request.filter, attrs)
-                .await
-                .map_err(map_ldap3_search_error)?;
+                .await;
 
-            let (raw_entries, res) = search_res.success().map_err(map_ldap3_search_error)?;
-            let _ = res;
+            let SearchResult(raw_entries, res) = match outcome {
+                Ok(result) => result,
+                Err(err) => {
+                    if breaks_connection(&err) {
+                        *guard = None;
+                    }
+                    return Err(map_ldap3_search_error(err));
+                }
+            };
+
+            // 4 = sizeLimitExceeded: keep the entries the server returned, like PHP's partial
+            // results. Every other non-zero code (including 10, referral) is an error.
+            if res.rc != 0 && res.rc != 4 {
+                return Err(LdapError::SearchFailed {
+                    code: Some(res.rc),
+                    message: sanitize_server_message(&res.text),
+                });
+            }
 
             let mut entries = Vec::with_capacity(raw_entries.len());
             for raw in raw_entries {
@@ -246,16 +258,22 @@ fn search_entry_to_ldap_entry(entry: SearchEntry) -> LdapEntry {
     out
 }
 
+/// Whether an `ldap3` error leaves the connection unusable or in an unknown state. Only a
+/// server result (`LdapResult`) or a filter the client refused to send keeps it.
+fn breaks_connection(err: &ldap3::LdapError) -> bool {
+    !matches!(
+        err,
+        ldap3::LdapError::LdapResult { .. } | ldap3::LdapError::FilterParsing
+    )
+}
+
 fn map_ldap3_bind_error(err: &ldap3::LdapError) -> LdapError {
     match err {
         ldap3::LdapError::LdapResult { result } => LdapError::BindFailed {
             code: Some(result.rc),
             message: sanitize_server_message(&result.text),
         },
-        ldap3::LdapError::Io { source } if source.kind() == std::io::ErrorKind::TimedOut => {
-            LdapError::Timeout
-        }
-        other => LdapError::Transport(other.to_string()),
+        other => map_ldap3_common_error(other),
     }
 }
 
@@ -265,6 +283,16 @@ fn map_ldap3_search_error(err: ldap3::LdapError) -> LdapError {
             code: Some(result.rc),
             message: sanitize_server_message(&result.text),
         },
+        ldap3::LdapError::FilterParsing => {
+            LdapError::InvalidFilter("the LDAP client could not parse the filter".to_owned())
+        }
+        other => map_ldap3_common_error(&other),
+    }
+}
+
+fn map_ldap3_common_error(err: &ldap3::LdapError) -> LdapError {
+    match err {
+        ldap3::LdapError::Timeout { .. } => LdapError::Timeout,
         ldap3::LdapError::Io { source } if source.kind() == std::io::ErrorKind::TimedOut => {
             LdapError::Timeout
         }

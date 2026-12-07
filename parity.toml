@@ -24,7 +24,7 @@ command = "conformance/generate.sh"
 outputs = ["conformance/fixtures"]
 
 [fixtures]
-count = 79
+count = 100
 source = "self"
 
 [parity]
@@ -43,14 +43,17 @@ tests = [
   "conformance/cases/escaping.json#escape-filter-injection",
   "conformance/cases/escaping.json#escape-filter-nul",
   "conformance/cases/escaping.json#escape-filter-ignore-asterisk",
+  "conformance/cases/escaping.json#escape-filter-utf8-and-controls",
   "crates/core/tests/client_and_security.rs::utf8_and_filter_validation_edge_cases",
+  "crates/core/tests/hardening.rs::filter_validation_rejects_bad_escapes_and_empty_components",
 ]
 
 [[ability]]
 id = "rfc4514-dn-escaping"
 upstream = "EscapesValues / EscapedValue::forDn() / forDnAndFilter() / ldap_escape(..., LDAP_ESCAPE_DN)"
-status = "covered"
+status = "diverged"
 core = true
+reason = "Byte-for-byte equal to PHP ext-ldap `ldap_escape(..., LDAP_ESCAPE_DN)` (including edge spaces escaped even when `$ignore` lists a space), except that NUL is escaped as `\\00` because RFC 4514 section 2.4 requires it; PHP copies it raw (case `escape-dn-nul`)."
 tests = [
   "crates/core/tests/conformance.rs::conformance_escaping",
   "conformance/cases/escaping.json#escape-dn-metachars",
@@ -59,6 +62,11 @@ tests = [
   "conformance/cases/escaping.json#escape-dn-leading-hash",
   "conformance/cases/escaping.json#escape-dn-ignore-comma",
   "conformance/cases/escaping.json#escape-dn-and-filter",
+  "conformance/cases/escaping.json#escape-dn-ignore-space-edges",
+  "conformance/cases/escaping.json#escape-dn-three-spaces",
+  "conformance/cases/escaping.json#escape-dn-utf8-and-controls",
+  "conformance/cases/escaping.json#escape-dn-nul",
+  "crates/core/tests/hardening.rs::escaping_matches_php_ext_ldap_and_keeps_rfc4514_nul_rule",
 ]
 
 [[ability]]
@@ -74,13 +82,15 @@ tests = [
   "conformance/cases/escaping.json#escape-all-ignore",
   "conformance/cases/escaping.json#unescape-hex-ascii",
   "conformance/cases/escaping.json#unescape-hex-utf8",
+  "conformance/cases/escaping.json#escape-all-ignore-multibyte",
 ]
 
 [[ability]]
 id = "distinguished-name-parsing"
 upstream = "DistinguishedName (components, attributes, values, name, head, relative, parent, assoc, isValid, isEmpty)"
-status = "covered"
+status = "diverged"
 core = true
+reason = "Matches PHP (ext-ldap `ldap_explode_dn` plus LdapRecord) on every fixture, except that `components()`, `relative()` and `parent()` re-escape a NUL in a value as `\\00` (RFC 4514 section 2.4) where PHP's `forDn()` emits it raw (case `dn-escaped-nul`)."
 tests = [
   "crates/core/tests/conformance.rs::conformance_dn",
   "conformance/cases/dn.json#dn-standard-user",
@@ -91,13 +101,22 @@ tests = [
   "conformance/cases/dn.json#dn-assoc-casing",
   "conformance/cases/dn.json#dn-empty",
   "conformance/cases/dn.json#dn-invalid",
+  "conformance/cases/dn.json#dn-raw-utf8",
+  "conformance/cases/dn.json#dn-multi-valued-rdn",
+  "conformance/cases/dn.json#dn-quoted-value",
+  "conformance/cases/dn.json#dn-hexstring-value",
+  "conformance/cases/dn.json#dn-escaped-space-before-comma",
+  "conformance/cases/dn.json#dn-form-feed-is-significant",
+  "conformance/cases/dn.json#dn-tabs-and-newlines-around-separators",
+  "conformance/cases/dn.json#dn-escaped-nul",
 ]
 
 [[ability]]
 id = "distinguished-name-relations-and-builder"
 upstream = "DistinguishedName (isChildOf, isParentOf, isDescendantOf, isAncestorOf, isSiblingOf) and DistinguishedNameBuilder"
-status = "covered"
+status = "diverged"
 core = true
+reason = "Relations compare whole normalized RDNs; PHP `isDescendantOf` uses `str_ends_with`, so it reports `cn=Jane,ou=Users,...` as a descendant of `u=Users,...` (case `dn-relations-partial-rdn-suffix`). `DistinguishedNameBuilder::build` returns an empty DN for an attribute type that is not an RFC 4514 name or OID, where PHP builds a DN with injected components."
 tests = [
   "crates/core/tests/conformance.rs::conformance_dn",
   "conformance/cases/dn.json#dn-relations-child-parent",
@@ -107,6 +126,10 @@ tests = [
   "conformance/cases/dn.json#dn-relations-unrelated",
   "conformance/cases/dn.json#dn-builder-prepend-append",
   "conformance/cases/dn.json#dn-builder-pop-shift-reverse",
+  "conformance/cases/dn.json#dn-builder-utf8-and-trim",
+  "conformance/cases/dn.json#dn-relations-partial-rdn-suffix",
+  "crates/core/tests/hardening.rs::dn_builder_refuses_attribute_type_injection",
+  "crates/core/tests/hardening.rs::rdn_suffix_comparison_is_per_rdn_not_per_string",
 ]
 
 [[ability]]
@@ -114,7 +137,7 @@ id = "query-builder-compilation"
 upstream = "Query\\Builder (where, orWhere, whereEquals, whereNotEquals, whereContains, whereStartsWith, whereEndsWith, whereHas, whereNotHas, whereIn, whereBetween, whereAnr, andFilter, orFilter, notFilter, rawFilter)"
 status = "diverged"
 core = true
-reason = "`QueryBuilder::compile_hex()` matches PHP `Query\\Builder::getQuery()` byte-for-byte (verified against all 26 PHP query fixtures), while the default `QueryBuilder::compile()` uses minimal RFC 4515 escaping instead of hex-encoding plain ASCII bytes so filters remain readable in diagnostics."
+reason = "`QueryBuilder::compile_hex()` matches PHP `Query\\Builder::getQuery()` byte-for-byte (verified against every PHP query fixture), while the default `QueryBuilder::compile()` uses minimal RFC 4515 escaping instead of hex-encoding plain ASCII bytes so filters remain readable in diagnostics."
 tests = [
   "crates/core/tests/conformance.rs::conformance_query",
   "conformance/cases/query.json#query-empty-default",
@@ -145,13 +168,19 @@ tests = [
 [[ability]]
 id = "user-filter-templates-and-group-extraction"
 upstream = "BookStack LdapService::buildFilter (${user}/{user}) and group DN CN extraction / recursive memberOf & reverse group search"
-status = "covered"
+status = "diverged"
 core = true
+reason = "`render_user_filter_hex` equals BookStack's `buildFilter` byte for byte; `render_user_filter` escapes only RFC 4515 special characters (same entries matched). Both require a placeholder and a well-formed template, which BookStack does not check. Group names are the decoded first RDN value (LdapRecord `name()`), where BookStack returns `ldap_explode_dn`'s escaped spelling (`Engineering\\2C Core`)."
 tests = [
   "crates/core/tests/conformance.rs::conformance_guid_and_bookstack",
   "conformance/cases/guid_and_bookstack.json#bookstack-user-filter-dollar-injection",
   "conformance/cases/guid_and_bookstack.json#bookstack-user-filter-braces-backslash",
   "conformance/cases/guid_and_bookstack.json#bookstack-group-names-extract",
+  "conformance/cases/guid_and_bookstack.json#bookstack-group-names-utf8",
+  "conformance/cases/guid_and_bookstack.json#bookstack-user-filter-placeholder-in-username",
+  "conformance/cases/guid_and_bookstack.json#bookstack-user-filter-utf8",
+  "crates/core/tests/hardening.rs::user_filter_placeholders_are_replaced_in_one_pass",
+  "crates/core/tests/hardening.rs::group_traversal_skips_dangling_groups_and_respects_caps",
   "crates/core/tests/client_and_security.rs::member_of_recursive_groups_handles_cycles_and_extracts_names",
   "crates/core/tests/client_and_security.rs::reverse_search_groups_by_member_dn_and_uid",
 ]
@@ -167,6 +196,10 @@ tests = [
   "crates/core/tests/client_and_security.rs::authenticate_user_succeeds_and_rebinds_service_account",
   "crates/core/tests/client_and_security.rs::authenticate_user_wrong_password_returns_none_and_rebinds",
   "crates/core/tests/client_and_security.rs::ambiguous_user_lookup_fails_closed",
+  "crates/core/tests/hardening.rs::find_user_ambiguity_cannot_be_hidden_by_a_caller_limit",
+  "crates/core/tests/hardening.rs::failed_service_rebind_closes_the_connection_and_fails",
+  "crates/core/tests/hardening.rs::user_bind_and_service_rebind_are_not_interleaved_with_other_operations",
+  "crates/core/tests/hardening.rs::whitespace_only_username_is_rejected_before_the_transport",
   "crates/core/tests/client_and_security.rs::filter_injection_attempt_is_escaped_on_wire",
   "crates/laravel-rust-ldap/tests/adapter.rs::ldap_authenticator_bookstack_mapping_groups_and_thumbnail",
 ]
@@ -176,11 +209,13 @@ id = "connection-config-tls-and-referrals"
 upstream = "Configuration\\DomainConfiguration and config/ldap.php"
 status = "diverged"
 core = true
-reason = "Defaults to `TlsMode::StartTls` (instead of plaintext `ldap://`), uses pure-Rust `ldap3` + `rustls` (`ring`) with strict certificate verification on by default and no C `libldap` or OpenSSL dependency, and never follows referrals automatically."
+reason = "Defaults to `TlsMode::StartTls` (instead of plaintext `ldap://`) and uses StartTLS for any `ldap://` host unless `TlsMode::Plain`, uses pure-Rust `ldap3` + `rustls` (`ring`) with strict certificate verification on by default and no C `libldap` or OpenSSL dependency, never follows referrals (`follow_referrals` is accepted but inert), rejects host URLs with credentials or paths, and sends a default size limit of 1000."
 tests = [
   "crates/core/tests/client_and_security.rs::config_security_defaults_validation_and_secret_redaction",
   "crates/laravel-rust-ldap/tests/adapter.rs::ldap_config_reads_ldaprecord_env_vars_and_redacts_password",
   "crates/laravel-rust-ldap/tests/adapter.rs::ldap_config_supports_bookstack_env_aliases_and_ldaps",
+  "crates/core/tests/hardening.rs::ldap_urls_never_downgrade_and_never_carry_credentials",
+  "crates/core/tests/hardening.rs::searches_without_a_limit_get_the_default_size_limit",
 ]
 
 [[ability]]

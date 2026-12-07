@@ -22,7 +22,7 @@
     },
     {
       "id": "dn-hex-escaped-utf8",
-      "fn": "dn_parse_utf8",
+      "fn": "dn_parse",
       "dn": "cn=M\\c3\\bcller,dc=example,dc=com"
     },
     {
@@ -91,8 +91,16 @@
       "fn": "dn_builder",
       "initial": "ou=Users,dc=example,dc=com",
       "ops": [
-        { "op": "prepend", "attr": "cn", "value": "Doe, Jane" },
-        { "op": "append", "attr": "c", "value": "BE" }
+        {
+          "op": "prepend",
+          "attr": "cn",
+          "value": "Doe, Jane"
+        },
+        {
+          "op": "append",
+          "attr": "c",
+          "value": "BE"
+        }
       ]
     },
     {
@@ -100,10 +108,104 @@
       "fn": "dn_builder",
       "initial": "cn=Alice,ou=Eng,ou=Users,dc=example,dc=com",
       "ops": [
-        { "op": "shift", "amount": 1 },
-        { "op": "pop", "amount": 1 },
-        { "op": "reverse" }
+        {
+          "op": "shift",
+          "amount": 1
+        },
+        {
+          "op": "pop",
+          "amount": 1
+        },
+        {
+          "op": "reverse"
+        }
       ]
+    },
+    {
+      "id": "dn-raw-utf8",
+      "fn": "dn_parse",
+      "dn": "cn=Müller,ou=Zürich,dc=example,dc=com"
+    },
+    {
+      "id": "dn-multi-valued-rdn",
+      "fn": "dn_parse",
+      "dn": "cn=Jane+sn=Doe,ou=Users,dc=example,dc=com"
+    },
+    {
+      "id": "dn-quoted-value",
+      "fn": "dn_parse",
+      "dn": "cn=\"Doe, Jane\",ou=Users,dc=example,dc=com"
+    },
+    {
+      "id": "dn-hexstring-value",
+      "fn": "dn_parse",
+      "dn": "cn=#04024869,dc=example,dc=com"
+    },
+    {
+      "id": "dn-escaped-trailing-space",
+      "fn": "dn_parse",
+      "dn": "cn=Jane\\20,dc=example,dc=com"
+    },
+    {
+      "id": "dn-empty-value-rdn",
+      "fn": "dn_parse",
+      "dn": "cn=,dc=example,dc=com"
+    },
+    {
+      "id": "dn-escaped-nul",
+      "fn": "dn_parse",
+      "dn": "cn=a\\00b,dc=example,dc=com",
+      "rust_expected": {
+        "components": [
+          "cn=a\\00b",
+          "dc=example",
+          "dc=com"
+        ],
+        "relative": "cn=a\\00b"
+      },
+      "divergence": "Re-escaping the value keeps NUL escaped (RFC 4514 section 2.4); PHP's forDn() emits it raw."
+    },
+    {
+      "id": "dn-relations-partial-rdn-suffix",
+      "fn": "dn_relations",
+      "a": "cn=Jane,ou=Users,dc=example,dc=com",
+      "b": "u=Users,dc=example,dc=com",
+      "rust_expected": {
+        "a_is_descendant_of_b": false
+      },
+      "divergence": "PHP isDescendantOf() compares strings with str_ends_with, so `ou=Users,...` ends with `u=Users,...`; Rust compares whole RDNs."
+    },
+    {
+      "id": "dn-builder-utf8-and-trim",
+      "fn": "dn_builder",
+      "initial": "dc=example,dc=com",
+      "ops": [
+        {
+          "op": "prepend",
+          "attr": "cn",
+          "value": "  Müller, Jürgen  "
+        },
+        {
+          "op": "prepend",
+          "attr": "uid",
+          "value": "#1"
+        }
+      ]
+    },
+    {
+      "id": "dn-escaped-space-before-comma",
+      "fn": "dn_parse",
+      "dn": "cn=Jane\\ ,ou=Users\\ ,dc=example,dc=com"
+    },
+    {
+      "id": "dn-form-feed-is-significant",
+      "fn": "dn_parse",
+      "dn": "cn=Jane\f,dc=example,dc=com"
+    },
+    {
+      "id": "dn-tabs-and-newlines-around-separators",
+      "fn": "dn_parse",
+      "dn": "cn=\tJane\t,\nou=Users\r\n, dc=example,dc=com"
     }
   ]
 }

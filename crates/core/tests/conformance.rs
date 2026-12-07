@@ -8,11 +8,11 @@ use std::path::PathBuf;
 
 use laravel_rust_ldap_core::{
     DistinguishedName, DistinguishedNameBuilder, EscapeFlags, Guid, QueryBuilder, escape_bytes,
-    extract_group_names, render_user_filter, unescape_hex_bytes,
+    extract_group_names, render_user_filter, render_user_filter_hex, unescape_hex_bytes,
 };
 use serde_json::Value;
 
-const EXPECTED_TOTAL_FIXTURES: usize = 79;
+const EXPECTED_TOTAL_FIXTURES: usize = 100;
 
 fn conformance_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -39,6 +39,30 @@ fn load_group(group: &str) -> (Vec<Value>, BTreeMap<String, Value>) {
     }
     assert_eq!(cases.len(), fixture_map.len(), "group {group} count mismatch");
     (cases, fixture_map)
+}
+
+/// PHP's fixture output, with the keys a case lists under `rust_expected` replaced by the port's
+/// documented behaviour. Each replaced key must still differ from PHP, so a divergence that PHP
+/// stops showing is noticed (and the `divergence` note is required).
+fn expected_for(case: &Value, fixture: &Value) -> Value {
+    let mut expected = fixture.clone();
+    if let Some(overrides) = case.get("rust_expected").and_then(Value::as_object) {
+        let id = case["id"].as_str().expect("id");
+        assert!(
+            case.get("divergence")
+                .and_then(Value::as_str)
+                .is_some_and(|d| !d.is_empty()),
+            "case {id} has rust_expected without a divergence note"
+        );
+        for (key, value) in overrides {
+            assert_ne!(
+                &fixture[key], value,
+                "case {id}: `{key}` no longer differs from PHP"
+            );
+            expected[key] = value.clone();
+        }
+    }
+    expected
 }
 
 fn decode_hex(hex: &str) -> Vec<u8> {
@@ -149,7 +173,7 @@ fn conformance_escaping() {
     let (cases, fixtures) = load_group("escaping");
     for case in &cases {
         let id = case["id"].as_str().expect("id");
-        let expected = &fixtures[id];
+        let expected = &expected_for(case, &fixtures[id]);
         match case["fn"].as_str().expect("fn") {
             "escape" => {
                 let input = case_input_bytes(case);
@@ -191,7 +215,7 @@ fn conformance_dn() {
     let (cases, fixtures) = load_group("dn");
     for case in &cases {
         let id = case["id"].as_str().expect("id");
-        let expected = &fixtures[id];
+        let expected = &expected_for(case, &fixtures[id]);
         match case["fn"].as_str().expect("fn") {
             "dn_parse" => {
                 let input = case["dn"].as_str().expect("dn");
@@ -321,7 +345,7 @@ fn conformance_query() {
     let (cases, fixtures) = load_group("query");
     for case in &cases {
         let id = case["id"].as_str().expect("id");
-        let expected = &fixtures[id];
+        let expected = &expected_for(case, &fixtures[id]);
         let ops = case["ops"].as_array().expect("ops");
         let builder = apply_query_ops(QueryBuilder::new(), ops);
 
@@ -343,7 +367,7 @@ fn conformance_guid_and_bookstack() {
     let (cases, fixtures) = load_group("guid_and_bookstack");
     for case in &cases {
         let id = case["id"].as_str().expect("id");
-        let expected = &fixtures[id];
+        let expected = &expected_for(case, &fixtures[id]);
         match case["fn"].as_str().expect("fn") {
             "guid_from_binary" => {
                 let bytes = decode_hex(case["binary_hex"].as_str().expect("binary_hex"));
@@ -394,8 +418,13 @@ fn conformance_guid_and_bookstack() {
             "bookstack_user_filter" => {
                 let template = case["template"].as_str().expect("template");
                 let user = String::from_utf8(case_input_bytes(case)).expect("utf8");
-                let rendered = render_user_filter(template, &user).expect("render filter");
-                assert_eq!(rendered, expected["filter"].as_str().expect("filter"), "{id}");
+                let php = expected["filter"].as_str().expect("filter");
+                // BookStack's exact string (every byte hex-escaped).
+                let hex = render_user_filter_hex(template, &user).expect("render hex filter");
+                assert_eq!(hex, php, "{id}");
+                // The readable form differs in spelling only: both decode to the same filter.
+                let readable = render_user_filter(template, &user).expect("render filter");
+                assert_eq!(unescape_hex_bytes(&readable), unescape_hex_bytes(php), "{id}");
             }
             "bookstack_group_names" => {
                 let dns: Vec<String> = case["group_dns"]
@@ -404,9 +433,12 @@ fn conformance_guid_and_bookstack() {
                     .iter()
                     .map(|v| v.as_str().expect("str").to_owned())
                     .collect();
-                let exp_names: Vec<String> = expected["names"]
+                // Rust returns the unescaped first RDN value (LdapRecord's `name()`); BookStack keeps
+                // ldap_explode_dn's escaped spelling (`Engineering\2C Core`), a documented difference.
+                assert!(expected["bookstack"].is_array(), "{id}");
+                let exp_names: Vec<String> = expected["ldaprecord"]
                     .as_array()
-                    .expect("names")
+                    .expect("ldaprecord names")
                     .iter()
                     .map(|v| v.as_str().expect("str").to_owned())
                     .collect();

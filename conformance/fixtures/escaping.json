@@ -187,6 +187,42 @@
                 "unescaped_hex": "706c61696e2d76616c7565",
                 "unescaped_utf8": "plain-value"
             }
+        },
+        {
+            "id": "escape-filter-utf8-and-controls",
+            "out": {
+                "escaped": "Müller\u0001\n\r"
+            }
+        },
+        {
+            "id": "escape-dn-utf8-and-controls",
+            "out": {
+                "escaped": "Müller\u0001\n\\0d"
+            }
+        },
+        {
+            "id": "escape-dn-ignore-space-edges",
+            "out": {
+                "escaped": "\\20a b\\20"
+            }
+        },
+        {
+            "id": "escape-dn-three-spaces",
+            "out": {
+                "escaped": "\\20 \\20"
+            }
+        },
+        {
+            "id": "escape-dn-nul",
+            "out": {
+                "escaped": "a\u0000b"
+            }
+        },
+        {
+            "id": "escape-all-ignore-multibyte",
+            "out": {
+                "escaped": "\\4dü\\6c\\6c\\65\\72"
+            }
         }
     ]
 }

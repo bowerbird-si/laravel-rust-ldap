@@ -37,6 +37,7 @@ pub enum TlsMode {
 /// - `follow_referrals` defaults to `false` to prevent referral SSRF and credential leakage.
 /// - `allow_invalid_certs_for_testing` defaults to `false` (strict TLS verification ON).
 /// - `bind_password` is wrapped in [`Zeroizing`] and redacted in [`fmt::Debug`].
+/// - `default_size_limit` caps searches that set no limit at 1000 entries.
 ///
 /// ```
 /// use laravel_rust_ldap_core::{LdapConnectionConfig, TlsMode};
@@ -74,10 +75,18 @@ pub struct LdapConnectionConfig {
     ///
     /// Always `false` by default. Never enable in production.
     pub allow_invalid_certs_for_testing: bool,
-    /// Whether referral following is requested. Default `false` (recommended).
+    /// Accepted for compatibility with `LDAP_FOLLOW_REFERRALS`; default `false`.
+    ///
+    /// Referrals are **never** chased, whatever this says: following one would send the search
+    /// (and, with some clients, the bind credentials) to a server named by the directory's
+    /// response. Referral entries in search results are dropped.
     pub follow_referrals: bool,
     /// LDAP protocol version. Only version `3` is supported.
     pub version: u8,
+    /// Size limit sent with searches that set none (`QueryBuilder::limit`), default `1000`
+    /// (Active Directory's own `MaxPageSize`). `0` sends no limit. When the server stops at the
+    /// limit, the entries it returned are kept, like PHP's partial results.
+    pub default_size_limit: u32,
 }
 
 impl fmt::Debug for LdapConnectionConfig {
@@ -101,6 +110,7 @@ impl fmt::Debug for LdapConnectionConfig {
             )
             .field("follow_referrals", &self.follow_referrals)
             .field("version", &self.version)
+            .field("default_size_limit", &self.default_size_limit)
             .finish()
     }
 }
@@ -120,6 +130,7 @@ impl Default for LdapConnectionConfig {
             allow_invalid_certs_for_testing: false,
             follow_referrals: false,
             version: 3,
+            default_size_limit: 1000,
         }
     }
 }
@@ -265,6 +276,22 @@ impl LdapConnectionConfig {
 
     /// Resolves a host entry (bare hostname, `host:port`, or full `ldap(s)://` URL) into a
     /// concrete `(url, use_starttls)` pair.
+    ///
+    /// An `ldap://` URL uses StartTLS unless `tls_mode` is [`TlsMode::Plain`], so a
+    /// [`TlsMode::Ldaps`] configuration never falls back to plaintext. URLs carrying user
+    /// information, a path, a query or a fragment are rejected, and the error never repeats the
+    /// host entry when it could contain a credential.
+    ///
+    /// ```
+    /// use laravel_rust_ldap_core::{LdapConnectionConfig, TlsMode};
+    ///
+    /// let cfg = LdapConnectionConfig::new("ldap://ldap.example.com").with_tls_mode(TlsMode::Ldaps);
+    /// let (url, starttls) = cfg.resolve_endpoint("ldap://ldap.example.com")?;
+    /// assert_eq!(url, "ldap://ldap.example.com:389");
+    /// assert!(starttls);
+    /// assert!(cfg.resolve_endpoint("ldap://svc:secret@ldap.example.com").is_err());
+    /// # Ok::<(), laravel_rust_ldap_core::LdapError>(())
+    /// ```
     pub fn resolve_endpoint(&self, raw_host: &str) -> Result<(String, bool)> {
         let trimmed = raw_host.trim();
         if trimmed.is_empty() || trimmed.contains('\0') {
@@ -273,10 +300,19 @@ impl LdapConnectionConfig {
             ));
         }
 
+        if trimmed.contains('@') {
+            return Err(LdapError::Configuration(
+                "LDAP host entries must not contain user information (`user:password@`); configure \
+                 the bind DN and password separately"
+                    .to_owned(),
+            ));
+        }
+
         let (scheme, url_str, use_starttls) = if trimmed.starts_with("ldaps://") {
             ("ldaps", trimmed.to_owned(), false)
         } else if trimmed.starts_with("ldap://") {
-            ("ldap", trimmed.to_owned(), self.tls_mode == TlsMode::StartTls)
+            // Only an explicit TlsMode::Plain may send an ldap:// connection without StartTLS.
+            ("ldap", trimmed.to_owned(), self.tls_mode != TlsMode::Plain)
         } else {
             let (scheme, starttls) = match self.tls_mode {
                 TlsMode::Ldaps => ("ldaps", false),
@@ -296,17 +332,25 @@ impl LdapConnectionConfig {
             )));
         }
 
-        if parsed.host_str().is_none() {
+        if parsed.host_str().is_none_or(str::is_empty) {
             return Err(LdapError::Configuration(format!(
                 "LDAP host `{trimmed}` is missing a hostname"
             )));
         }
 
+        if !matches!(parsed.path(), "" | "/") || parsed.query().is_some() || parsed.fragment().is_some() {
+            return Err(LdapError::Configuration(format!(
+                "LDAP host `{trimmed}` must not contain a path, query or fragment"
+            )));
+        }
+
         if parsed.port().is_none() {
-            let default_port = if scheme == "ldaps" && self.port == DEFAULT_LDAP_PORT {
-                DEFAULT_LDAPS_PORT
-            } else {
-                self.port
+            // The configured port follows tls_mode; a URL whose scheme says otherwise gets that
+            // scheme's standard port instead of the other one's.
+            let default_port = match (scheme, self.port) {
+                ("ldaps", DEFAULT_LDAP_PORT) => DEFAULT_LDAPS_PORT,
+                ("ldap", DEFAULT_LDAPS_PORT) => DEFAULT_LDAP_PORT,
+                _ => self.port,
             };
             parsed
                 .set_port(Some(default_port))

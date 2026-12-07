@@ -16,6 +16,8 @@ use crate::escape::{render_user_filter, validate_filter_syntax};
 use crate::filter::{QueryBuilder, SearchScope};
 use crate::transport::{Ldap3Transport, LdapTransport, SearchRequest};
 
+use tokio::sync::Mutex;
+
 /// Strategy used by [`LdapClient::user_groups`] to resolve a user's LDAP groups.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -111,17 +113,26 @@ pub struct ResolvedGroups {
 /// RFC 4513 empty-password bind protection, and group resolution.
 ///
 /// Mirrors `LdapRecord\Connection` + `LdapRecord\Auth\Guard` + BookStack `LdapService`.
+///
+/// # Bind state
+///
+/// An LDAP connection has one bind identity at a time. Clones of a client share one transport and
+/// one session lock: each method holds the lock for its whole operation, so the user bind inside
+/// [`Self::authenticate_user`] and the service-account rebind that follows it never interleave
+/// with another task's search. [`Self::bind_user`] on its own leaves the connection bound as that
+/// user until the next bind; use a separate client for work that must run as an end user.
 #[derive(Clone)]
 pub struct LdapClient {
     config: LdapConnectionConfig,
     transport: Arc<dyn LdapTransport>,
+    session: Arc<Mutex<()>>,
 }
 
 impl fmt::Debug for LdapClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("LdapClient")
             .field("config", &self.config)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -132,13 +143,18 @@ impl LdapClient {
         Ok(Self {
             config,
             transport: Arc::new(transport),
+            session: Arc::new(Mutex::new(())),
         })
     }
 
     /// Creates an [`LdapClient`] with a custom [`LdapTransport`] (for example [`crate::MockTransport`]).
     pub fn with_transport(config: LdapConnectionConfig, transport: Arc<dyn LdapTransport>) -> Result<Self> {
         config.validate()?;
-        Ok(Self { config, transport })
+        Ok(Self {
+            config,
+            transport,
+            session: Arc::new(Mutex::new(())),
+        })
     }
 
     /// Returns the client's connection configuration.
@@ -155,15 +171,8 @@ impl LdapClient {
     ///
     /// PHP equivalent: `Guard::bindAsConfiguredUser` / `BookStack\Access\LdapService::bindSystemUser`.
     pub async fn bind_service(&self) -> Result<()> {
-        match (&self.config.bind_dn, &self.config.bind_password) {
-            (Some(dn), Some(pwd)) => {
-                validate_non_empty_bind_inputs(dn, pwd.as_str())?;
-                self.transport.bind(dn, pwd.as_str()).await
-            }
-            (Some(_), None) => Err(LdapError::PasswordRequired),
-            (None, Some(_)) => Err(LdapError::UsernameRequired),
-            (None, None) => self.bind_anonymous().await,
-        }
+        let _session = self.session.lock().await;
+        self.bind_service_locked().await
     }
 
     /// Performs an explicit anonymous bind (`dn = ""`, `password = ""`).
@@ -171,6 +180,7 @@ impl LdapClient {
     /// Use this only for unauthenticated directory searches; never use it to verify user
     /// credentials.
     pub async fn bind_anonymous(&self) -> Result<()> {
+        let _session = self.session.lock().await;
         self.transport.bind_anonymous().await
     }
 
@@ -180,68 +190,41 @@ impl LdapClient {
     /// whitespace-only DNs, empty passwords, and inputs containing NUL bytes *before* contacting
     /// the transport, preventing LDAP servers from accepting an unauthenticated bind as valid.
     ///
+    /// The connection stays bound as this user afterwards (PHP `stayBound = true`).
+    ///
     /// PHP equivalent: `Guard::attempt`.
     pub async fn bind_user(&self, user_dn: &str, password: &str) -> Result<()> {
         validate_non_empty_bind_inputs(user_dn, password)?;
+        let _session = self.session.lock().await;
         self.transport.bind(user_dn, password).await
     }
 
     /// Executes a [`QueryBuilder`] search against the directory.
     ///
+    /// A query without [`QueryBuilder::limit`] is sent with
+    /// [`LdapConnectionConfig::default_size_limit`].
+    ///
     /// PHP equivalent: `Builder::get`.
     pub async fn search(&self, query: &QueryBuilder) -> Result<Vec<LdapEntry>> {
-        let base_dn = query.get_base_dn().unwrap_or(&self.config.base_dn).to_owned();
-        let filter = query.try_compile()?;
-        let attributes = if query.get_selects().is_empty() {
-            vec!["*".to_owned()]
-        } else {
-            query.get_selects().to_vec()
-        };
-
-        let request = SearchRequest {
-            base_dn,
-            scope: query.get_scope(),
-            filter,
-            attributes,
-            size_limit: query.get_limit(),
-        };
-        self.search_raw(&request).await
+        let request = self.build_search_request(query)?;
+        let _session = self.session.lock().await;
+        self.search_raw_locked(&request).await
     }
 
     /// Executes a pre-built [`SearchRequest`] after validating filter syntax.
+    ///
+    /// A request without `size_limit` is sent with [`LdapConnectionConfig::default_size_limit`].
     pub async fn search_raw(&self, request: &SearchRequest) -> Result<Vec<LdapEntry>> {
-        validate_filter_syntax(&request.filter)?;
-        if request.base_dn.contains('\0') {
-            return Err(LdapError::InvalidDn(
-                "search base_dn must not contain NUL bytes".to_owned(),
-            ));
-        }
-        self.transport.search(request).await
+        let _session = self.session.lock().await;
+        self.search_raw_locked(request).await
     }
 
     /// Reads a single directory entry by its exact Distinguished Name (Base-scope `(objectClass=*)`).
     ///
     /// PHP equivalent: `BookStack\Access\Ldap::read` / `Builder::find`.
     pub async fn read(&self, dn: &str, attributes: &[&str]) -> Result<Option<LdapEntry>> {
-        if dn.trim().is_empty() || dn.contains('\0') {
-            return Err(LdapError::InvalidDn(
-                "read DN must be non-empty and contain no NUL bytes".to_owned(),
-            ));
-        }
-        let attrs = if attributes.is_empty() {
-            vec!["*".to_owned()]
-        } else {
-            attributes.iter().map(|s| (*s).to_owned()).collect()
-        };
-        let req = SearchRequest {
-            base_dn: dn.to_owned(),
-            scope: SearchScope::Base,
-            filter: "(objectClass=*)".to_owned(),
-            attributes: attrs,
-            size_limit: Some(1),
-        };
-        let mut entries = self.search_raw(&req).await?;
-        Ok(entries.pop())
+        let _session = self.session.lock().await;
+        self.read_locked(dn, attributes).await
     }
 
     /// Finds a single user entry matching `query`, enforcing single-match semantics.
@@ -250,57 +233,31 @@ impl LdapClient {
     /// - Returns `Ok(Some(entry))` when exactly one entry matches.
     /// - Returns `Err(LdapError::AmbiguousUser { count })` when more than one entry matches
     ///   (fail closed).
+    ///
+    /// The search is always sent with a size limit of 2, whatever `query` sets, so a limit of 1
+    /// cannot hide a second match.
     pub async fn find_user(&self, query: &QueryBuilder) -> Result<Option<LdapEntry>> {
-        // Request at most 2 entries so we detect ambiguity without fetching the whole directory.
-        let mut bounded = query.clone();
-        if bounded.get_limit().is_none() {
-            bounded = bounded.limit(2);
-        }
-        let mut entries = self.search(&bounded).await?;
-        match entries.len() {
-            0 => Ok(None),
-            1 => Ok(entries.pop()),
-            count => Err(LdapError::AmbiguousUser { count }),
-        }
+        let request = self.build_search_request(&query.clone().limit(2))?;
+        let _session = self.session.lock().await;
+        let entries = self.search_raw_locked(&request).await?;
+        single_match(entries)
     }
 
     /// Finds a single user entry using a `${user}` / `{user}` template filter (matching BookStack's
     /// `LDAP_USER_FILTER`).
     ///
     /// Strips any BookStack `BIN;` attribute prefix before sending attribute names on the wire.
+    /// Fails closed with [`LdapError::AmbiguousUser`] when more than one entry matches.
     pub async fn find_user_by_filter(
         &self,
         filter_template: &str,
         username: &str,
         attributes: &[&str],
     ) -> Result<Option<LdapEntry>> {
-        if username.is_empty() || username.contains('\0') {
-            return Err(LdapError::UsernameRequired);
-        }
-        let filter = render_user_filter(filter_template, username)?;
-        let clean_attrs: Vec<String> = if attributes.is_empty() {
-            vec!["*".to_owned()]
-        } else {
-            attributes
-                .iter()
-                .map(|a| a.strip_prefix("BIN;").unwrap_or(a).to_owned())
-                .collect()
-        };
-
-        let request = SearchRequest {
-            base_dn: self.config.base_dn.clone(),
-            scope: SearchScope::Subtree,
-            filter,
-            attributes: clean_attrs,
-            size_limit: Some(2),
-        };
-
-        let mut entries = self.search_raw(&request).await?;
-        match entries.len() {
-            0 => Ok(None),
-            1 => Ok(entries.pop()),
-            count => Err(LdapError::AmbiguousUser { count }),
-        }
+        let request = self.user_filter_request(filter_template, username, attributes)?;
+        let _session = self.session.lock().await;
+        let entries = self.search_raw_locked(&request).await?;
+        single_match(entries)
     }
 
     /// Authenticates a user using a `${user}` / `{user}` filter template:
@@ -311,7 +268,10 @@ impl LdapClient {
     /// 3. Searches for the user with single-match enforcement (`Err(AmbiguousUser)` on >1 matches).
     /// 4. Binds as the located user's DN with `password`.
     /// 5. Re-binds as the service account (`stayBound = false` semantics) so subsequent directory
-    ///    operations do not run under the end user's privileges.
+    ///    operations do not run under the end user's privileges. If that rebind fails, the
+    ///    connection is closed (so nothing runs as the end user) and the error is returned.
+    ///
+    /// The whole flow holds the client's session lock.
     ///
     /// Returns `Ok(Some(entry))` when authentication succeeds, `Ok(None)` when the user is not
     /// found or credentials are invalid (`BindFailed`), and `Err(...)` on configuration,
@@ -324,19 +284,20 @@ impl LdapClient {
         attributes: &[&str],
     ) -> Result<Option<LdapEntry>> {
         validate_non_empty_bind_inputs(username, password)?;
+        let request = self.user_filter_request(filter_template, username, attributes)?;
 
-        self.bind_service().await?;
-        let Some(entry) = self
-            .find_user_by_filter(filter_template, username, attributes)
-            .await?
-        else {
+        let _session = self.session.lock().await;
+        self.bind_service_locked().await?;
+        let Some(entry) = single_match(self.search_raw_locked(&request).await?)? else {
             return Ok(None);
         };
 
-        self.authenticate_entry(entry, password).await
+        self.authenticate_entry_locked(entry, password).await
     }
 
     /// Authenticates a user located by a [`QueryBuilder`] instead of a template filter.
+    ///
+    /// Same steps and guarantees as [`Self::authenticate_user`].
     pub async fn authenticate_query(
         &self,
         query: &QueryBuilder,
@@ -345,31 +306,25 @@ impl LdapClient {
         if password.is_empty() || password.contains('\0') {
             return Err(LdapError::PasswordRequired);
         }
+        let request = self.build_search_request(&query.clone().limit(2))?;
 
-        self.bind_service().await?;
-        let Some(entry) = self.find_user(query).await? else {
+        let _session = self.session.lock().await;
+        self.bind_service_locked().await?;
+        let Some(entry) = single_match(self.search_raw_locked(&request).await?)? else {
             return Ok(None);
         };
 
-        self.authenticate_entry(entry, password).await
-    }
-
-    async fn authenticate_entry(&self, entry: LdapEntry, password: &str) -> Result<Option<LdapEntry>> {
-        let user_dn = entry.dn().to_owned();
-        let bind_outcome = self.bind_user(&user_dn, password).await;
-
-        // Restore service-account bind state regardless of user bind outcome.
-        let _ = self.bind_service().await;
-
-        match bind_outcome {
-            Ok(()) => Ok(Some(entry)),
-            Err(LdapError::BindFailed { .. }) => Ok(None),
-            Err(other) => Err(other),
-        }
+        self.authenticate_entry_locked(entry, password).await
     }
 
     /// Resolves the groups a user belongs to using either `memberOf` attribute traversal
     /// (with bounded recursion and cycle detection) or a reverse directory group search.
+    ///
+    /// `MemberOf` traversal visits each group DN once (compared after RFC 4514 normalization),
+    /// stops at `max_depth` levels and at [`GroupQueryOptions::max_groups`] groups, so it sends at
+    /// most `max_groups` reads. A group that no longer exists, or that the directory answers with
+    /// a referral, is kept in the result but not traversed (BookStack does the same); other
+    /// errors are returned. Group DNs containing a NUL byte are skipped.
     ///
     /// Mirrors BookStack's `LdapService::getUserGroups` and `LdapRecord`'s `groups()` relation.
     pub async fn user_groups(&self, user: &LdapEntry, options: &GroupQueryOptions) -> Result<ResolvedGroups> {
@@ -390,12 +345,13 @@ impl LdapClient {
                 let mut queue: VecDeque<(String, usize)> = VecDeque::new();
 
                 for raw_dn in user.get_all(attribute) {
-                    let parsed = DistinguishedName::new(raw_dn);
-                    if parsed.is_empty() {
-                        continue;
+                    if discovered_dns.len() >= max_groups {
+                        break;
                     }
-                    let norm = parsed.normalized();
-                    if seen_normalized.insert(norm) && discovered_dns.len() < max_groups {
+                    let Some(norm) = group_dn_key(raw_dn) else {
+                        continue;
+                    };
+                    if seen_normalized.insert(norm) {
                         discovered_dns.push(raw_dn.to_owned());
                         if *recursive {
                             queue.push_back((raw_dn.to_owned(), 0));
@@ -404,21 +360,32 @@ impl LdapClient {
                 }
 
                 if *recursive {
+                    let _session = self.session.lock().await;
                     while let Some((group_dn, depth)) = queue.pop_front() {
                         if depth >= *max_depth || discovered_dns.len() >= max_groups {
                             continue;
                         }
-                        if let Some(group_entry) = self.read(&group_dn, &[attribute]).await? {
-                            for parent_dn in group_entry.get_all(attribute) {
-                                let parsed = DistinguishedName::new(parent_dn);
-                                if parsed.is_empty() {
-                                    continue;
-                                }
-                                let norm = parsed.normalized();
-                                if seen_normalized.insert(norm) && discovered_dns.len() < max_groups {
-                                    discovered_dns.push(parent_dn.to_owned());
-                                    queue.push_back((parent_dn.to_owned(), depth + 1));
-                                }
+                        let group_entry = match self.read_locked(&group_dn, &[attribute]).await {
+                            Ok(entry) => entry,
+                            // 32 noSuchObject, 10 referral: a dangling or out-of-directory group.
+                            Err(LdapError::SearchFailed {
+                                code: Some(32 | 10), ..
+                            }) => None,
+                            Err(other) => return Err(other),
+                        };
+                        let Some(group_entry) = group_entry else {
+                            continue;
+                        };
+                        for parent_dn in group_entry.get_all(attribute) {
+                            if discovered_dns.len() >= max_groups {
+                                break;
+                            }
+                            let Some(norm) = group_dn_key(parent_dn) else {
+                                continue;
+                            };
+                            if seen_normalized.insert(norm) {
+                                discovered_dns.push(parent_dn.to_owned());
+                                queue.push_back((parent_dn.to_owned(), depth + 1));
                             }
                         }
                     }
@@ -449,7 +416,7 @@ impl LdapClient {
                 let mut query = QueryBuilder::new()
                     .where_equals(member_attribute, &match_value)
                     .select([name_attribute.as_str(), "cn"])
-                    .limit(u32::try_from(max_groups).unwrap_or(256));
+                    .limit(u32::try_from(max_groups).unwrap_or(u32::MAX));
 
                 if let Some(oc) = group_object_class {
                     query = query.where_equals("objectClass", oc);
@@ -463,7 +430,7 @@ impl LdapClient {
                 let mut names = Vec::with_capacity(entries.len());
                 let mut seen_names = BTreeSet::new();
 
-                for entry in entries {
+                for entry in entries.into_iter().take(max_groups) {
                     dns.push(entry.dn().to_owned());
                     let group_name = entry
                         .get_first(name_attribute)
@@ -483,7 +450,145 @@ impl LdapClient {
 
     /// Cleanly closes the underlying LDAP connection.
     pub async fn unbind(&self) -> Result<()> {
+        let _session = self.session.lock().await;
         self.transport.unbind().await
+    }
+
+    async fn bind_service_locked(&self) -> Result<()> {
+        match (&self.config.bind_dn, &self.config.bind_password) {
+            (Some(dn), Some(pwd)) => {
+                validate_non_empty_bind_inputs(dn, pwd.as_str())?;
+                self.transport.bind(dn, pwd.as_str()).await
+            }
+            (Some(_), None) => Err(LdapError::PasswordRequired),
+            (None, Some(_)) => Err(LdapError::UsernameRequired),
+            (None, None) => self.transport.bind_anonymous().await,
+        }
+    }
+
+    async fn search_raw_locked(&self, request: &SearchRequest) -> Result<Vec<LdapEntry>> {
+        validate_filter_syntax(&request.filter)?;
+        if request.base_dn.contains('\0') {
+            return Err(LdapError::InvalidDn(
+                "search base_dn must not contain NUL bytes".to_owned(),
+            ));
+        }
+        if request.size_limit.is_none() && self.config.default_size_limit > 0 {
+            let mut bounded = request.clone();
+            bounded.size_limit = Some(self.config.default_size_limit);
+            return self.transport.search(&bounded).await;
+        }
+        self.transport.search(request).await
+    }
+
+    async fn read_locked(&self, dn: &str, attributes: &[&str]) -> Result<Option<LdapEntry>> {
+        if dn.trim().is_empty() || dn.contains('\0') {
+            return Err(LdapError::InvalidDn(
+                "read DN must be non-empty and contain no NUL bytes".to_owned(),
+            ));
+        }
+        let attrs = if attributes.is_empty() {
+            vec!["*".to_owned()]
+        } else {
+            attributes.iter().map(|s| (*s).to_owned()).collect()
+        };
+        let req = SearchRequest {
+            base_dn: dn.to_owned(),
+            scope: SearchScope::Base,
+            filter: "(objectClass=*)".to_owned(),
+            attributes: attrs,
+            size_limit: Some(1),
+        };
+        let mut entries = self.search_raw_locked(&req).await?;
+        Ok(entries.pop())
+    }
+
+    async fn authenticate_entry_locked(&self, entry: LdapEntry, password: &str) -> Result<Option<LdapEntry>> {
+        let user_dn = entry.dn().to_owned();
+        validate_non_empty_bind_inputs(&user_dn, password)?;
+        let bind_outcome = self.transport.bind(&user_dn, password).await;
+
+        // Restore the service-account bind whatever the user bind did. If that fails, close the
+        // connection so no later operation runs as the end user (or anonymously by accident).
+        if let Err(rebind_err) = self.bind_service_locked().await {
+            let _ = self.transport.unbind().await;
+            return match bind_outcome {
+                Ok(()) | Err(LdapError::BindFailed { .. }) => Err(rebind_err),
+                Err(other) => Err(other),
+            };
+        }
+
+        match bind_outcome {
+            Ok(()) => Ok(Some(entry)),
+            Err(LdapError::BindFailed { .. }) => Ok(None),
+            Err(other) => Err(other),
+        }
+    }
+
+    fn build_search_request(&self, query: &QueryBuilder) -> Result<SearchRequest> {
+        let base_dn = query.get_base_dn().unwrap_or(&self.config.base_dn).to_owned();
+        let filter = query.try_compile()?;
+        let attributes = if query.get_selects().is_empty() {
+            vec!["*".to_owned()]
+        } else {
+            query.get_selects().to_vec()
+        };
+        Ok(SearchRequest {
+            base_dn,
+            scope: query.get_scope(),
+            filter,
+            attributes,
+            size_limit: query.get_limit(),
+        })
+    }
+
+    fn user_filter_request(
+        &self,
+        filter_template: &str,
+        username: &str,
+        attributes: &[&str],
+    ) -> Result<SearchRequest> {
+        if username.trim().is_empty() || username.contains('\0') {
+            return Err(LdapError::UsernameRequired);
+        }
+        let filter = render_user_filter(filter_template, username)?;
+        let attributes: Vec<String> = if attributes.is_empty() {
+            vec!["*".to_owned()]
+        } else {
+            attributes
+                .iter()
+                .map(|a| a.strip_prefix("BIN;").unwrap_or(a).to_owned())
+                .collect()
+        };
+        Ok(SearchRequest {
+            base_dn: self.config.base_dn.clone(),
+            scope: SearchScope::Subtree,
+            filter,
+            attributes,
+            size_limit: Some(2),
+        })
+    }
+}
+
+fn single_match(mut entries: Vec<LdapEntry>) -> Result<Option<LdapEntry>> {
+    match entries.len() {
+        0 => Ok(None),
+        1 => Ok(entries.pop()),
+        count => Err(LdapError::AmbiguousUser { count }),
+    }
+}
+
+/// Normalized comparison key for a group DN, or `None` when the DN is empty, unparsable or holds
+/// a raw NUL byte.
+fn group_dn_key(raw_dn: &str) -> Option<String> {
+    if raw_dn.contains('\0') {
+        return None;
+    }
+    let parsed = DistinguishedName::new(raw_dn);
+    if parsed.is_empty() {
+        None
+    } else {
+        Some(parsed.normalized())
     }
 }
 

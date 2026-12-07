@@ -8,8 +8,7 @@ use std::fmt;
 
 use crate::error::{LdapError, Result};
 use crate::escape::{
-    EscapeFlags, escape_dn_and_filter, escape_filter_value, escape_value, unescape_hex,
-    validate_filter_syntax,
+    EscapeFlags, escape_dn_and_filter, escape_filter_value, unescape_hex, validate_filter_syntax,
 };
 
 /// Active Directory matching rule OID for recursive chain membership checks
@@ -699,9 +698,9 @@ impl QueryBuilder {
         Ok(self)
     }
 
-    /// Appends a raw RFC 4515 filter without returning a `Result` (useful when building
-    /// static compile-time filters; panics are never used — invalid filters will still be
-    /// caught by [`Self::try_compile`]).
+    /// Appends a raw RFC 4515 filter without checking it (useful for static filters known to be
+    /// valid). [`Self::try_compile`], and therefore [`crate::LdapClient::search`], still rejects a
+    /// malformed result.
     #[must_use]
     pub fn raw_filter_unchecked(mut self, raw: impl Into<String>) -> Self {
         self.add_filter(Filter::Raw(raw.into()), BooleanOp::And, true);
@@ -740,7 +739,6 @@ impl QueryBuilder {
     /// `LdapRecord\Query\Builder::getUnescapedQuery` (for debugging only; never send to LDAP).
     #[must_use]
     pub fn compile_unescaped(&self) -> String {
-        let _ = escape_value("", "", EscapeFlags::ALL);
         unescape_hex(&self.compile())
     }
 

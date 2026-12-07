@@ -58,6 +58,26 @@
         "invalid-group-dn",
         "cn=Editors,ou=Groups,dc=example,dc=com"
       ]
+    },
+    {
+      "id": "bookstack-user-filter-placeholder-in-username",
+      "fn": "bookstack_user_filter",
+      "template": "(&(uid=${user})(mail={user}@example.com))",
+      "value": "a{user}"
+    },
+    {
+      "id": "bookstack-user-filter-utf8",
+      "fn": "bookstack_user_filter",
+      "template": "(&(uid={user}))",
+      "value": "Jürgen"
+    },
+    {
+      "id": "bookstack-group-names-utf8",
+      "fn": "bookstack_group_names",
+      "group_dns": [
+        "cn=Müller,ou=Groups,dc=example,dc=com",
+        "cn=M\\c3\\bcller,ou=Legacy,dc=example,dc=com"
+      ]
     }
   ]
 }

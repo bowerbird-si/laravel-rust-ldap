@@ -6,163 +6,11 @@
 
 declare(strict_types=1);
 
-// When running in the pinned FrankenPHP image, ext-ldap is installed and provides
-// native ldap_escape / ldap_explode_dn. These fallbacks activate only if ext-ldap
-// is unavailable in a local development PHP CLI.
-if (! defined('LDAP_ESCAPE_FILTER')) {
-    define('LDAP_ESCAPE_FILTER', 1);
-}
-if (! defined('LDAP_ESCAPE_DN')) {
-    define('LDAP_ESCAPE_DN', 2);
-}
-if (! function_exists('ldap_escape')) {
-    function ldap_escape(string $value, string $ignore = '', int $flags = 0): string
-    {
-        if ($value === '') {
-            return '';
-        }
-
-        $len = strlen($value);
-        $ignoreMap = [];
-        for ($i = 0, $ilen = strlen($ignore); $i < $ilen; $i++) {
-            $ignoreMap[ord($ignore[$i])] = true;
-        }
-
-        $escapeMap = [];
-        if (($flags & LDAP_ESCAPE_FILTER) !== 0) {
-            foreach (['\\', '*', '(', ')', "\x00"] as $ch) {
-                $escapeMap[ord($ch)] = true;
-            }
-        }
-        if (($flags & LDAP_ESCAPE_DN) !== 0) {
-            foreach (['\\', ',', '=', '+', '<', '>', ';', '"', '#', "\r"] as $ch) {
-                $escapeMap[ord($ch)] = true;
-            }
-        }
-        if ($flags === 0) {
-            for ($b = 0; $b < 256; $b++) {
-                $escapeMap[$b] = true;
-            }
-        }
-
-        $out = '';
-        for ($i = 0; $i < $len; $i++) {
-            $byte = ord($value[$i]);
-            if (isset($ignoreMap[$byte])) {
-                $out .= $value[$i];
-                continue;
-            }
-            $isEdgeSpace = ($flags & LDAP_ESCAPE_DN) !== 0
-                && $byte === 0x20
-                && ($i === 0 || $i === $len - 1);
-
-            if (isset($escapeMap[$byte]) || $isEdgeSpace) {
-                $out .= sprintf('\\%02x', $byte);
-            } else {
-                $out .= $value[$i];
-            }
-        }
-
-        return $out;
-    }
-}
-if (! function_exists('ldap_explode_dn')) {
-    /**
-     * @return array<int|string, int|string>|false
-     */
-    function ldap_explode_dn(string $dn, int $with_attrib): array|false
-    {
-        $trimmed = trim($dn);
-        if ($trimmed === '') {
-            return false;
-        }
-
-        // Split on unescaped commas.
-        $parts = [];
-        $buf = '';
-        $len = strlen($trimmed);
-        for ($i = 0; $i < $len; $i++) {
-            $ch = $trimmed[$i];
-            if ($ch === '\\' && $i + 1 < $len) {
-                $buf .= $ch . $trimmed[$i + 1];
-                $i++;
-                continue;
-            }
-            if ($ch === ',') {
-                $parts[] = trim($buf);
-                $buf = '';
-                continue;
-            }
-            $buf .= $ch;
-        }
-        $parts[] = trim($buf);
-
-        $out = [];
-        foreach ($parts as $part) {
-            if ($part === '') {
-                return false;
-            }
-            $eqPos = false;
-            for ($i = 0, $plen = strlen($part); $i < $plen; $i++) {
-                if ($part[$i] === '\\') {
-                    $i++;
-                    continue;
-                }
-                if ($part[$i] === '=') {
-                    $eqPos = $i;
-                    break;
-                }
-            }
-            if ($eqPos === false) {
-                return false;
-            }
-            $attr = trim(substr($part, 0, $eqPos));
-            $rawVal = substr($part, $eqPos + 1);
-            if ($attr === '' || ! preg_match('/^[A-Za-z][A-Za-z0-9-]*$|^[0-9]+(\.[0-9]+)*$/', $attr)) {
-                return false;
-            }
-
-            // Unescape RFC 4514 value.
-            $rawVal = ltrim($rawVal, ' ');
-            $decoded = '';
-            $lastNonSpace = 0;
-            for ($i = 0, $vlen = strlen($rawVal); $i < $vlen; $i++) {
-                if ($rawVal[$i] === '\\' && $i + 1 < $vlen) {
-                    if ($i + 2 < $vlen && ctype_xdigit(substr($rawVal, $i + 1, 2))) {
-                        $decoded .= chr((int) hexdec(substr($rawVal, $i + 1, 2)));
-                        $lastNonSpace = strlen($decoded);
-                        $i += 2;
-                    } else {
-                        $decoded .= $rawVal[$i + 1];
-                        $lastNonSpace = strlen($decoded);
-                        $i++;
-                    }
-                    continue;
-                }
-                $decoded .= $rawVal[$i];
-                if ($rawVal[$i] !== ' ') {
-                    $lastNonSpace = strlen($decoded);
-                }
-            }
-            $decoded = substr($decoded, 0, $lastNonSpace);
-
-            // Re-escape using uppercase hex escapes matching OpenLDAP ldap_explode_dn.
-            $reEscaped = '';
-            $dlen = strlen($decoded);
-            for ($i = 0; $i < $dlen; $i++) {
-                $b = ord($decoded[$i]);
-                $isSpecial = in_array($decoded[$i], ['\\', ',', '=', '+', '<', '>', ';', '"', '#'], true)
-                    || $b < 0x20
-                    || $b >= 0x80
-                    || ($b === 0x20 && ($i === 0 || $i === $dlen - 1));
-                $reEscaped .= $isSpecial ? sprintf('\\%02X', $b) : $decoded[$i];
-            }
-
-            $out[] = $with_attrib !== 0 ? $reEscaped : ($attr . '=' . $reEscaped);
-        }
-
-        return ['count' => count($out), ...$out];
-    }
+// PHP's ext-ldap is the oracle for ldap_escape and ldap_explode_dn: never emulate it, or the
+// fixtures would record the emulation instead of PHP. generate.sh installs it in the pinned image.
+if (! extension_loaded('ldap')) {
+    fwrite(STDERR, "ext-ldap is required; run `scripts/kit parity regenerate` (pinned image).\n");
+    exit(1);
 }
 
 require __DIR__ . '/vendor/autoload.php';
@@ -378,10 +226,12 @@ function runCase(string $group, array $case): array
             ];
         })(),
 
+        // BookStack\Access\LdapService::buildFilter, verbatim: Ldap::escape() calls
+        // ldap_escape($value, '', 0), which hex-escapes every byte.
         'bookstack_user_filter' => (static function () use ($case): array {
             $template = (string) $case['template'];
             $user = decodeInput($case);
-            $escaped = ldap_escape($user, '', LDAP_ESCAPE_FILTER);
+            $escaped = ldap_escape($user, '', 0);
             $rendered = strtr($template, [
                 '${user}' => $escaped,
                 '{user}' => $escaped,
@@ -389,18 +239,31 @@ function runCase(string $group, array $case): array
             return ['filter' => $rendered];
         })(),
 
+        // 'bookstack' is BookStack\Access\LdapService::extractGroupNamesFromLdapGroupDns
+        // (ldap_explode_dn($dn, 1)[0], array_unique). 'ldaprecord' is the first RDN value per
+        // LdapRecord's DistinguishedName::name(), de-duplicated in order.
         'bookstack_group_names' => (static function () use ($case): array {
-            $names = [];
+            $bookstack = [];
+            foreach ($case['group_dns'] as $groupDn) {
+                $exploded = ldap_explode_dn($groupDn, 1);
+                if ($exploded !== false && $exploded['count'] > 0) {
+                    $bookstack[] = $exploded[0];
+                }
+            }
+            $ldaprecord = [];
             foreach ($case['group_dns'] as $groupDn) {
                 $dn = DistinguishedName::make($groupDn);
                 if (! $dn->isEmpty()) {
                     $name = $dn->name();
-                    if ($name !== null && ! in_array($name, $names, true)) {
-                        $names[] = $name;
+                    if ($name !== null && ! in_array($name, $ldaprecord, true)) {
+                        $ldaprecord[] = $name;
                     }
                 }
             }
-            return ['names' => $names];
+            return [
+                'bookstack' => array_values(array_unique($bookstack)),
+                'ldaprecord' => $ldaprecord,
+            ];
         })(),
 
         default => throw new RuntimeException("Unknown case fn {$fn} in group {$group}"),

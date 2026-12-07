@@ -11,6 +11,18 @@ use crate::error::{LdapError, Result};
 use crate::escape::escape_dn_value;
 use crate::guid::hex_nibble;
 
+/// Characters PHP's `trim()` removes, used where LdapRecord trims (`DistinguishedName` and
+/// `DistinguishedNameBuilder`).
+const PHP_TRIM: &[char] = &[' ', '\t', '\n', '\r', '\0', '\x0B'];
+
+/// Characters OpenLDAP's DN parser (`ldap_explode_dn`) ignores around `,`, `=` and at the edges
+/// of an unquoted value. Form feed, vertical tab and Unicode spaces are significant.
+const DN_SPACE: &[char] = &[' ', '\t', '\n', '\r'];
+
+fn is_dn_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\r')
+}
+
 /// A single Relative Distinguished Name component (`attribute=value`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Rdn {
@@ -85,13 +97,14 @@ pub struct DistinguishedName {
 }
 
 impl DistinguishedName {
-    /// Creates a [`DistinguishedName`] from a string, trimming outer whitespace.
+    /// Creates a [`DistinguishedName`] from a string, trimming outer whitespace like PHP's
+    /// `trim()`.
     ///
     /// Invalid or empty strings yield an empty DN (`is_empty() == true`), matching
     /// `LdapRecord\Models\Attributes\DistinguishedName::make`.
     #[must_use]
     pub fn new(value: impl AsRef<str>) -> Self {
-        let raw = value.as_ref().trim().to_owned();
+        let raw = value.as_ref().trim_matches(PHP_TRIM).to_owned();
         let rdns = parse_rdns(&raw).unwrap_or_default();
         Self { raw, rdns }
     }
@@ -99,19 +112,19 @@ impl DistinguishedName {
     /// Parses a Distinguished Name strictly, returning [`LdapError::InvalidDn`] when empty or
     /// syntactically invalid.
     pub fn parse(value: &str) -> Result<Self> {
-        let raw = value.trim().to_owned();
+        if value.contains('\0') {
+            return Err(LdapError::InvalidDn(
+                "Distinguished Name must not contain NUL bytes".to_owned(),
+            ));
+        }
+        let raw = value.trim_matches(PHP_TRIM).to_owned();
         if raw.is_empty() {
             return Err(LdapError::InvalidDn(
                 "Distinguished Name must not be empty".to_owned(),
             ));
         }
-        if raw.contains('\0') {
-            return Err(LdapError::InvalidDn(
-                "Distinguished Name must not contain NUL bytes".to_owned(),
-            ));
-        }
         let rdns = parse_rdns(&raw)?;
-        if rdns.is_empty() || rdns.iter().all(|r| r.value.trim().is_empty()) {
+        if rdns.is_empty() || rdns.iter().all(|r| r.value.trim_matches(PHP_TRIM).is_empty()) {
             return Err(LdapError::InvalidDn(
                 "Distinguished Name contains no non-empty RDN values".to_owned(),
             ));
@@ -148,7 +161,11 @@ impl DistinguishedName {
     /// PHP equivalent: `DistinguishedName::isEmpty`.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.rdns.is_empty() || self.rdns.iter().all(|r| r.value.trim().is_empty())
+        self.rdns.is_empty()
+            || self
+                .rdns
+                .iter()
+                .all(|r| r.value.trim_matches(PHP_TRIM).is_empty())
     }
 
     /// Returns the parsed [`Rdn`] slice from most specific (leftmost) to root (rightmost).
@@ -385,8 +402,13 @@ impl DistinguishedNameBuilder {
     /// PHP equivalent: `DistinguishedNameBuilder::prepend`.
     #[must_use]
     pub fn prepend(mut self, attribute: impl AsRef<str>, value: impl AsRef<str>) -> Self {
-        self.rdns
-            .insert(0, Rdn::new(attribute.as_ref().trim(), value.as_ref().trim()));
+        self.rdns.insert(
+            0,
+            Rdn::new(
+                attribute.as_ref().trim_matches(PHP_TRIM),
+                value.as_ref().trim_matches(PHP_TRIM),
+            ),
+        );
         self
     }
 
@@ -395,8 +417,10 @@ impl DistinguishedNameBuilder {
     /// PHP equivalent: `DistinguishedNameBuilder::append`.
     #[must_use]
     pub fn append(mut self, attribute: impl AsRef<str>, value: impl AsRef<str>) -> Self {
-        self.rdns
-            .push(Rdn::new(attribute.as_ref().trim(), value.as_ref().trim()));
+        self.rdns.push(Rdn::new(
+            attribute.as_ref().trim_matches(PHP_TRIM),
+            value.as_ref().trim_matches(PHP_TRIM),
+        ));
         self
     }
 
@@ -431,9 +455,47 @@ impl DistinguishedNameBuilder {
 
     /// Builds the escaped [`DistinguishedName`].
     ///
-    /// PHP equivalent: `DistinguishedNameBuilder::get`.
+    /// Values are escaped with [`escape_dn_value`]. Attribute types are not escaped (RFC 4514 has no
+    /// escaping for them), so when any attribute type is not a valid RFC 4514 `descr` or numeric
+    /// OID (for example `"cn=x,ou=admins,dc"`), the result is an **empty** DN instead of a DN with
+    /// injected components. Use [`Self::try_build`] to get the error instead.
+    ///
+    /// PHP equivalent: `DistinguishedNameBuilder::get` (PHP does not check attribute types).
+    ///
+    /// ```
+    /// use laravel_rust_ldap_core::DistinguishedNameBuilder;
+    ///
+    /// let injected = DistinguishedNameBuilder::new(Some("dc=example,dc=com"))
+    ///     .prepend("cn=x,ou=admins,dc", "y")
+    ///     .build();
+    /// assert!(injected.is_empty());
+    /// assert_eq!(injected.as_str(), "");
+    /// ```
     #[must_use]
     pub fn build(&self) -> DistinguishedName {
+        self.try_build().unwrap_or_else(|_| DistinguishedName::new(""))
+    }
+
+    /// Builds the escaped [`DistinguishedName`], returning [`LdapError::InvalidDn`] when an
+    /// attribute type is not a valid RFC 4514 `descr` or numeric OID.
+    ///
+    /// ```
+    /// use laravel_rust_ldap_core::DistinguishedNameBuilder;
+    ///
+    /// let dn = DistinguishedNameBuilder::new(Some("dc=example,dc=com"))
+    ///     .prepend("cn", "Doe, Jane")
+    ///     .try_build()?;
+    /// assert_eq!(dn.as_str(), r"cn=Doe\2c Jane,dc=example,dc=com");
+    /// assert!(DistinguishedNameBuilder::new(None).prepend("c n", "x").try_build().is_err());
+    /// # Ok::<(), laravel_rust_ldap_core::LdapError>(())
+    /// ```
+    pub fn try_build(&self) -> Result<DistinguishedName> {
+        if let Some(bad) = self.rdns.iter().find(|rdn| !is_valid_attr_type(&rdn.attribute)) {
+            return Err(LdapError::InvalidDn(format!(
+                "invalid RDN attribute type `{}`",
+                escape_dn_value(&bad.attribute)
+            )));
+        }
         let ordered: Vec<Rdn> = if self.reverse {
             self.rdns.iter().rev().cloned().collect()
         } else {
@@ -444,14 +506,16 @@ impl DistinguishedNameBuilder {
             .map(Rdn::to_escaped_string)
             .collect::<Vec<_>>()
             .join(",");
-        DistinguishedName { raw, rdns: ordered }
+        Ok(DistinguishedName { raw, rdns: ordered })
     }
 }
 
 /// Parses an RFC 4514 Distinguished Name into its constituent [`Rdn`] list.
 fn parse_rdns(input: &str) -> Result<Vec<Rdn>> {
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
+    // Only leading space is trimmed here: trailing unescaped space belongs to the last value and
+    // is dropped by `unescape_dn_value`, which keeps an escaped one (`cn=a\ `).
+    let trimmed = input.trim_start_matches(DN_SPACE);
+    if trimmed.trim_end_matches(DN_SPACE).is_empty() {
         return Ok(Vec::new());
     }
 
@@ -459,12 +523,12 @@ fn parse_rdns(input: &str) -> Result<Vec<Rdn>> {
     let mut rdns = Vec::with_capacity(raw_segments.len());
 
     for seg in raw_segments {
-        let seg = seg.trim();
-        if seg.is_empty() {
+        let seg = seg.trim_start_matches(DN_SPACE);
+        if seg.trim_end_matches(DN_SPACE).is_empty() {
             return Err(LdapError::InvalidDn("empty RDN component in DN".to_owned()));
         }
         let (attr, raw_val) = split_rdn_attr_value(seg)?;
-        let attr = attr.trim();
+        let attr = attr.trim_matches(DN_SPACE);
         if attr.is_empty() || !is_valid_attr_type(attr) {
             return Err(LdapError::InvalidDn(format!(
                 "invalid RDN attribute type `{attr}`"
@@ -489,7 +553,9 @@ fn is_valid_attr_type(attr: &str) -> bool {
     if bytes[0].is_ascii_alphabetic() {
         bytes.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'-')
     } else if bytes[0].is_ascii_digit() {
-        bytes.iter().all(|&b| b.is_ascii_digit() || b == b'.')
+        // numericoid = number 1*( DOT number )
+        attr.split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
     } else {
         false
     }
@@ -553,7 +619,7 @@ fn unescape_dn_value(raw: &str) -> Result<String> {
     // Trim leading unescaped spaces.
     let bytes = raw.as_bytes();
     let mut start = 0;
-    while start < bytes.len() && bytes[start] == b' ' {
+    while start < bytes.len() && is_dn_space(bytes[start]) {
         start += 1;
     }
 
@@ -565,7 +631,7 @@ fn unescape_dn_value(raw: &str) -> Result<String> {
 
     // Optional legacy RFC 2253 quoted value ("...")
     if i < bytes.len() && bytes[i] == b'"' {
-        let trimmed_end = raw[i..].trim_end();
+        let trimmed_end = raw[i..].trim_end_matches(DN_SPACE);
         if trimmed_end.len() >= 2 && trimmed_end.ends_with('"') {
             let inner = &trimmed_end.as_bytes()[1..trimmed_end.len() - 1];
             let mut j = 0;
@@ -608,7 +674,7 @@ fn unescape_dn_value(raw: &str) -> Result<String> {
             continue;
         }
         out.push(bytes[i]);
-        if bytes[i] != b' ' {
+        if !is_dn_space(bytes[i]) {
             last_non_trim_len = out.len();
         }
         i += 1;

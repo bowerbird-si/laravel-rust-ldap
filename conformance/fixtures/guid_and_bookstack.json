@@ -87,28 +87,56 @@
         {
             "id": "bookstack-user-filter-dollar-injection",
             "out": {
-                "filter": "(&(uid=alice\\29\\28|\\28uid=\\2a))"
+                "filter": "(&(uid=\\61\\6c\\69\\63\\65\\29\\28\\7c\\28\\75\\69\\64\\3d\\2a))"
             }
         },
         {
             "id": "bookstack-user-filter-braces-backslash",
             "out": {
-                "filter": "(&(sAMAccountName=corp\\5cbob\\2a)(objectClass=user))"
+                "filter": "(&(sAMAccountName=\\63\\6f\\72\\70\\5c\\62\\6f\\62\\2a)(objectClass=user))"
             }
         },
         {
             "id": "bookstack-user-filter-nul-byte",
             "out": {
-                "filter": "(&(uid=admin\\00)(mail=*))"
+                "filter": "(&(uid=\\61\\64\\6d\\69\\6e\\00)(mail=*))"
             }
         },
         {
             "id": "bookstack-group-names-extract",
             "out": {
-                "names": [
+                "bookstack": [
+                    "Admins",
+                    "Engineering\\2C Core",
+                    "Editors"
+                ],
+                "ldaprecord": [
                     "Admins",
                     "Engineering, Core",
                     "Editors"
+                ]
+            }
+        },
+        {
+            "id": "bookstack-user-filter-placeholder-in-username",
+            "out": {
+                "filter": "(&(uid=\\61\\7b\\75\\73\\65\\72\\7d)(mail=\\61\\7b\\75\\73\\65\\72\\7d@example.com))"
+            }
+        },
+        {
+            "id": "bookstack-user-filter-utf8",
+            "out": {
+                "filter": "(&(uid=\\4a\\c3\\bc\\72\\67\\65\\6e))"
+            }
+        },
+        {
+            "id": "bookstack-group-names-utf8",
+            "out": {
+                "bookstack": [
+                    "M\\C3\\BCller"
+                ],
+                "ldaprecord": [
+                    "Müller"
                 ]
             }
         }

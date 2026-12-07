@@ -11,17 +11,24 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 ### Added
 
 - Two-crate workspace split: framework-free `laravel-rust-ldap-core` and Laravel for Rust `0.2` adapter `laravel-rust-ldap` (`LdapConfig`, `LdapManager`, `LdapAuthenticator`, `LdapAuthResult`, `LdapUserMapping`, `LdapServiceProvider`).
-- RFC 4515 filter escaping and RFC 4514 Distinguished Name escaping (`escape_filter_value`, `escape_filter_with_ignore`, `escape_dn_value`, `escape_dn_with_ignore`, `escape_dn_and_filter`, `escape_value`, `unescape_hex`) plus safe `${user}` / `{user}` filter template expansion (`render_user_filter`) with balanced parenthesis validation.
-- RFC 4514 `DistinguishedName` parser and `DistinguishedNameBuilder` supporting escaped characters, hex escapes, `components`, `rdns`, `attributes`, `values`, `assoc`, `first_rdn`, `first_value`, `parent`, and case-insensitive ancestry/sibling comparisons.
+- RFC 4515 filter escaping and RFC 4514 Distinguished Name escaping (`escape_filter_value`, `escape_filter_with_ignore`, `escape_dn_value`, `escape_dn_with_ignore`, `escape_dn_and_filter`, `escape_value`, `unescape_hex`), byte-for-byte equal to PHP ext-ldap's `ldap_escape` except that DN escaping also escapes NUL, plus one-pass `${user}` / `{user}` filter template expansion (`render_user_filter`, and `render_user_filter_hex` for BookStack's exact output) with filter validation.
+- RFC 4514 `DistinguishedName` parser (following OpenLDAP's `ldap_explode_dn` whitespace rules) and `DistinguishedNameBuilder` (`build`, `try_build`) supporting escaped characters, hex escapes, `components`, `rdns`, `attributes`, `values`, `assoc`, `first_rdn`, `first_value`, `parent`, and case-insensitive ancestry/sibling comparisons by whole RDN.
 - Fluent `QueryBuilder` and `Filter` AST mirroring `LdapRecord\Query\Builder` with automatic escaping, readable `compile()`, and PHP-identical `compile_hex()`.
 - Case-insensitive `LdapEntry` supporting UTF-8 and raw binary attributes (`objectGUID`, `entryUUID`, `thumbnailPhoto`, `BIN;` prefix hex extraction) and Active Directory mixed-endian `Guid` conversion helpers.
 - Pure-Rust async `Ldap3Transport` (`ldap3` with `tls-rustls-ring`, no OpenSSL, `native-tls`, or C `libldap`), failover host resolution, custom PEM CA trust store support, and offline `MockTransport`.
 - High-level `LdapClient` supporting `bind_service`, explicit `bind_anonymous`, `bind_user`, `search`, `read`, `find_user`, `find_user_by_filter`, `authenticate_user`, `authenticate_query`, and `user_groups` (bounded recursive `memberOf` traversal and reverse group search).
-- PHP 8.4 conformance oracle pinned to `directorytree/ldaprecord` v4.1.3 and `directorytree/ldaprecord-laravel` v4.0.6 (79 fixtures).
+- PHP 8.4 conformance oracle pinned to `directorytree/ldaprecord` v4.1.3 and `directorytree/ldaprecord-laravel` v4.0.6, generated with PHP's ext-ldap (100 fixtures).
+- `LdapConnectionConfig::default_size_limit` (default `1000`) for searches without a limit.
+- Fuzz targets for filter escaping and templates, DN escaping and parsing, and GUIDs, entries and configuration (`fuzz/`).
 
 ### Security
 
 - Enforces RFC 4513 section 5.1.2 empty-password bind guard: rejects empty/whitespace DNs, empty passwords, and NUL bytes before contacting the transport.
-- Defaults to `TlsMode::StartTls`, strict TLS verification via `rustls` (`ring`), and `follow_referrals = false` (skipping referral entries).
-- Enforces single-match user lookups, failing closed with `LdapError::AmbiguousUser` when more than one entry matches.
+- Defaults to `TlsMode::StartTls` and strict TLS verification via `rustls` (`ring`); referrals are never followed (referral entries are dropped).
+- Enforces single-match user lookups (always 2 entries requested, whatever limit a query sets), failing closed with `LdapError::AmbiguousUser` when more than one entry matches.
+- An `ldap://` host uses StartTLS in every mode except `TlsMode::Plain`; host entries with user information, paths or queries are rejected without repeating them.
+- A session lock keeps a login's user bind and service-account rebind from interleaving with other operations; a failed rebind closes the connection. The transport replaces a connection after an I/O error or timeout.
+- Recursive group lookups are bounded by depth and by `max_groups` (groups and reads), detect cycles, and skip groups that no longer exist.
+- `DistinguishedNameBuilder` refuses invalid attribute types instead of building a DN with injected components.
+- Threat model in `design/threat-model.md`.
 - Wraps bind passwords in `Zeroizing<String>`, redacts credentials in all `Debug` implementations, and omits secrets from all error messages.

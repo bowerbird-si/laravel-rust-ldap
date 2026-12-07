@@ -342,9 +342,10 @@ fn config_security_defaults_validation_and_secret_redaction() {
 
 #[test]
 fn utf8_and_filter_validation_edge_cases() {
-    assert_eq!(escape_filter_value("Müller"), r"M\c3\bcller");
-    assert_eq!(escape_dn_value("Müller, Jürgen"), r"M\c3\bcller\2c J\c3\bcrgen");
-    assert_eq!(escape_filter_value("\x01\x1f\x7f"), r"\01\1f\7f");
+    // PHP ldap_escape copies UTF-8 and control bytes unchanged in filter and DN modes.
+    assert_eq!(escape_filter_value("Müller"), "Müller");
+    assert_eq!(escape_dn_value("Müller, Jürgen"), r"Müller\2c Jürgen");
+    assert_eq!(escape_filter_value("\x01\x1f\x7f"), "\x01\x1f\x7f");
 
     assert!(render_user_filter("(&(uid=${user})", "alice").is_err());
     assert!(render_user_filter("(&(uid=static))", "alice").is_err());

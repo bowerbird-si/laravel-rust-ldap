@@ -44,7 +44,7 @@ pub use error::{LdapError, Result};
 pub use escape::{
     EscapeFlags, escape_bytes, escape_dn_and_filter, escape_dn_bytes, escape_dn_value, escape_dn_with_ignore,
     escape_filter_bytes, escape_filter_value, escape_filter_with_ignore, escape_value, render_user_filter,
-    unescape_hex, unescape_hex_bytes, validate_filter_syntax,
+    render_user_filter_hex, unescape_hex, unescape_hex_bytes, validate_filter_syntax,
 };
 pub use filter::{Filter, OID_MATCHING_RULE_IN_CHAIN, Operator, QueryBuilder, SearchScope};
 pub use guid::{Guid, format_big_endian_uuid};

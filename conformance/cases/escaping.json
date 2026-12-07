@@ -148,6 +148,48 @@
       "id": "unescape-plain",
       "fn": "unescape",
       "value": "plain-value"
+    },
+    {
+      "id": "escape-filter-utf8-and-controls",
+      "fn": "escape",
+      "mode": "filter",
+      "value_hex": "4dc3bc6c6c6572017f0a0d"
+    },
+    {
+      "id": "escape-dn-utf8-and-controls",
+      "fn": "escape",
+      "mode": "dn",
+      "value_hex": "4dc3bc6c6c6572017f0a0d"
+    },
+    {
+      "id": "escape-dn-ignore-space-edges",
+      "fn": "escape",
+      "mode": "dn",
+      "value": " a b ",
+      "ignore": " "
+    },
+    {
+      "id": "escape-dn-three-spaces",
+      "fn": "escape",
+      "mode": "dn",
+      "value": "   "
+    },
+    {
+      "id": "escape-dn-nul",
+      "fn": "escape",
+      "mode": "dn",
+      "value_hex": "610062",
+      "rust_expected": {
+        "escaped": "a\\00b"
+      },
+      "divergence": "RFC 4514 section 2.4 requires NUL to be escaped in a DN value; PHP copies it raw."
+    },
+    {
+      "id": "escape-all-ignore-multibyte",
+      "fn": "escape",
+      "mode": "all",
+      "value": "Müller",
+      "ignore": "ü"
     }
   ]
 }

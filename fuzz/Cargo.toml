@@ -1,0 +1,38 @@
+[package]
+name = "laravel-rust-ldap-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+laravel-rust = { version = "0.2", default-features = false }
+laravel-rust-ldap = { path = "../crates/laravel-rust-ldap" }
+laravel-rust-ldap-core = { path = "../crates/core" }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "rfc4515_filter_escape"
+path = "fuzz_targets/rfc4515_filter_escape.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rfc4514_dn_escape"
+path = "fuzz_targets/rfc4514_dn_escape.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "entry_and_guid"
+path = "fuzz_targets/entry_and_guid.rs"
+test = false
+doc = false
+bench = false
