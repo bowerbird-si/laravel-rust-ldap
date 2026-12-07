@@ -313,9 +313,29 @@ impl DistinguishedName {
     }
 
     /// Returns the parent as a parsed [`DistinguishedName`], or `None` if no parent exists.
+    ///
+    /// Keeps the parsed RDN suffix (including any multi-valued RDNs) instead of reparsing the
+    /// PHP-formatted [`Self::parent`] string, so `child.is_child_of(&child.parent_dn().unwrap())`
+    /// remains true even when the parent contains a multi-valued RDN.
     #[must_use]
     pub fn parent_dn(&self) -> Option<Self> {
-        self.parent().map(Self::new)
+        if self.rdns.len() <= 1 {
+            return None;
+        }
+        let rdns = self.rdns[1..].to_vec();
+        let raw = first_unescaped_comma(&self.raw)
+            .map(|idx| self.raw[idx + 1..].trim_start_matches(DN_SPACE).to_owned())
+            .unwrap_or_else(|| {
+                rdns.iter()
+                    .map(Rdn::to_escaped_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            });
+        if raw.is_empty() {
+            None
+        } else {
+            Some(Self { raw, rdns })
+        }
     }
 
     /// Returns a canonicalized lowercase DN string for case-insensitive DN comparison (see
@@ -636,6 +656,24 @@ fn is_valid_attr_type(attr: &str) -> bool {
 
 fn split_unescaped_commas(input: &str) -> Result<Vec<&str>> {
     split_unescaped(input, b',')
+}
+
+fn first_unescaped_comma(input: &str) -> Option<usize> {
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    let mut in_quotes = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' => {
+                in_quotes = !in_quotes;
+                i += 1;
+            }
+            b',' if !in_quotes => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 /// Splits `input` on `separator` where it is neither escaped nor inside a quoted value.

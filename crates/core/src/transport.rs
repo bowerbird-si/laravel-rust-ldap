@@ -431,47 +431,61 @@ pub(crate) fn decode_search_entry(tag: StructureTag) -> Result<LdapEntry> {
         LdapError::Protocol(format!("malformed search result entry: {what}"))
     }
 
-    if tag.id != 4 || tag.class != TagClass::Application {
-        return Err(malformed("unexpected message type"));
+    fn expect_octet_string(tag: StructureTag, what: &str) -> Result<Vec<u8>> {
+        if tag.class != TagClass::Universal || tag.id != 4 {
+            return Err(malformed(what));
+        }
+        tag.expect_primitive().ok_or_else(|| malformed(what))
     }
-    let mut parts = tag
-        .expect_constructed()
-        .ok_or_else(|| malformed("entry is not a sequence"))?
-        .into_iter();
+
+    fn expect_constructed_tag(
+        tag: StructureTag,
+        class: TagClass,
+        id: u64,
+        what: &str,
+    ) -> Result<Vec<StructureTag>> {
+        if tag.class != class || tag.id != id {
+            return Err(malformed(what));
+        }
+        tag.expect_constructed().ok_or_else(|| malformed(what))
+    }
+
+    let mut parts =
+        expect_constructed_tag(tag, TagClass::Application, 4, "unexpected message type")?.into_iter();
     let dn = parts
         .next()
-        .and_then(StructureTag::expect_primitive)
-        .ok_or_else(|| malformed("missing DN"))?;
+        .ok_or_else(|| malformed("missing DN"))
+        .and_then(|t| expect_octet_string(t, "DN is not an octet string"))?;
     let dn = String::from_utf8(dn).map_err(|_| malformed("DN is not UTF-8"))?;
     let attributes = parts
         .next()
-        .and_then(StructureTag::expect_constructed)
-        .ok_or_else(|| malformed("missing attribute list"))?;
+        .ok_or_else(|| malformed("missing attribute list"))
+        .and_then(|t| {
+            expect_constructed_tag(t, TagClass::Universal, 16, "attribute list is not a sequence")
+        })?;
     if parts.next().is_some() {
         return Err(malformed("trailing elements"));
     }
 
     let mut entry = LdapEntry::new(dn);
     for attribute in attributes {
-        let mut pair = attribute
-            .expect_constructed()
-            .ok_or_else(|| malformed("attribute is not a sequence"))?
-            .into_iter();
+        let mut pair =
+            expect_constructed_tag(attribute, TagClass::Universal, 16, "attribute is not a sequence")?
+                .into_iter();
         let name = pair
             .next()
-            .and_then(StructureTag::expect_primitive)
-            .ok_or_else(|| malformed("missing attribute type"))?;
+            .ok_or_else(|| malformed("missing attribute type"))
+            .and_then(|t| expect_octet_string(t, "attribute type is not an octet string"))?;
         let name = String::from_utf8(name).map_err(|_| malformed("attribute type is not UTF-8"))?;
-        let values = pair
+        let raw_values = pair
             .next()
-            .and_then(StructureTag::expect_constructed)
-            .ok_or_else(|| malformed("missing attribute values"))?
+            .ok_or_else(|| malformed("missing attribute values"))
+            .and_then(|t| {
+                expect_constructed_tag(t, TagClass::Universal, 17, "attribute values is not a set")
+            })?;
+        let values = raw_values
             .into_iter()
-            .map(|value| {
-                value
-                    .expect_primitive()
-                    .ok_or_else(|| malformed("attribute value is not an octet string"))
-            })
+            .map(|value| expect_octet_string(value, "attribute value is not an octet string"))
             .collect::<Result<Vec<Vec<u8>>>>()?;
         if pair.next().is_some() {
             return Err(malformed("trailing attribute elements"));
@@ -712,6 +726,14 @@ mod tests {
         }
     }
 
+    fn set(inner: Vec<StructureTag>) -> StructureTag {
+        StructureTag {
+            class: TagClass::Universal,
+            id: 17,
+            payload: PL::C(inner),
+        }
+    }
+
     fn entry_tag(inner: Vec<StructureTag>) -> StructureTag {
         StructureTag {
             class: TagClass::Application,
@@ -725,10 +747,10 @@ mod tests {
         let tag = entry_tag(vec![
             prim(b"cn=Alice,dc=example,dc=com"),
             seq(vec![
-                seq(vec![prim(b"cn"), seq(vec![prim(b"Alice")])]),
+                seq(vec![prim(b"cn"), set(vec![prim(b"Alice")])]),
                 seq(vec![
                     prim(b"objectGUID"),
-                    seq(vec![prim(b"ok"), prim(&[0xff, 0x00])]),
+                    set(vec![prim(b"ok"), prim(&[0xff, 0x00])]),
                 ]),
             ]),
         ]);
@@ -743,6 +765,11 @@ mod tests {
 
     #[test]
     fn malformed_entries_are_protocol_errors_not_panics() {
+        let int_tag = |bytes: &[u8]| StructureTag {
+            class: TagClass::Universal,
+            id: 2,
+            payload: PL::P(bytes.to_vec()),
+        };
         let cases = vec![
             // Wrong message type.
             StructureTag {
@@ -766,25 +793,61 @@ mod tests {
             entry_tag(vec![]),
             // DN is constructed.
             entry_tag(vec![seq(vec![]), seq(vec![])]),
+            // DN has wrong primitive tag (INTEGER instead of OCTET STRING).
+            entry_tag(vec![int_tag(b"cn=a"), seq(vec![])]),
             // DN is not UTF-8.
             entry_tag(vec![prim(&[0xff]), seq(vec![])]),
             // Missing attribute list.
             entry_tag(vec![prim(b"cn=a")]),
             // Attribute list is primitive.
             entry_tag(vec![prim(b"cn=a"), prim(b"x")]),
+            // Attribute list is SET instead of SEQUENCE.
+            entry_tag(vec![prim(b"cn=a"), set(vec![])]),
             // Attribute is primitive.
             entry_tag(vec![prim(b"cn=a"), seq(vec![prim(b"cn")])]),
+            // Attribute is SET instead of SEQUENCE.
+            entry_tag(vec![
+                prim(b"cn=a"),
+                seq(vec![set(vec![prim(b"cn"), set(vec![prim(b"a")])])]),
+            ]),
             // Attribute without values.
             entry_tag(vec![prim(b"cn=a"), seq(vec![seq(vec![prim(b"cn")])])]),
+            // Attribute type has wrong primitive tag (INTEGER instead of OCTET STRING).
+            entry_tag(vec![
+                prim(b"cn=a"),
+                seq(vec![seq(vec![int_tag(b"cn"), set(vec![prim(b"a")])])]),
+            ]),
+            // Attribute values encoded as SEQUENCE (16) instead of SET (17).
+            entry_tag(vec![
+                prim(b"cn=a"),
+                seq(vec![seq(vec![prim(b"cn"), seq(vec![prim(b"Alice")])])]),
+            ]),
+            // Attribute values encoded with Context class instead of Universal SET.
+            entry_tag(vec![
+                prim(b"cn=a"),
+                seq(vec![seq(vec![
+                    prim(b"cn"),
+                    StructureTag {
+                        class: TagClass::Context,
+                        id: 17,
+                        payload: PL::C(vec![prim(b"Alice")]),
+                    },
+                ])]),
+            ]),
             // Value is constructed.
             entry_tag(vec![
                 prim(b"cn=a"),
-                seq(vec![seq(vec![prim(b"cn"), seq(vec![seq(vec![])])])]),
+                seq(vec![seq(vec![prim(b"cn"), set(vec![seq(vec![])])])]),
+            ]),
+            // Value has wrong primitive tag (INTEGER instead of OCTET STRING).
+            entry_tag(vec![
+                prim(b"cn=a"),
+                seq(vec![seq(vec![prim(b"cn"), set(vec![int_tag(b"a")])])]),
             ]),
             // Attribute type is not UTF-8.
             entry_tag(vec![
                 prim(b"cn=a"),
-                seq(vec![seq(vec![prim(&[0xfe]), seq(vec![])])]),
+                seq(vec![seq(vec![prim(&[0xfe]), set(vec![])])]),
             ]),
             // Trailing elements.
             entry_tag(vec![prim(b"cn=a"), seq(vec![]), prim(b"extra")]),

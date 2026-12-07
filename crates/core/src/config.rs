@@ -405,30 +405,68 @@ pub fn parse_server_url(server: &str) -> String {
     }
 }
 
-/// Returns `host` unchanged when it is a plain host name, `host:port`, IP literal or
-/// `ldap(s)://host[:port]`, and `"[REDACTED]"` for anything else (user information, a path, a
-/// query, a fragment, whitespace or control characters), so `Debug` output of an unvalidated
-/// configuration never shows a credential embedded in a host entry.
+/// Returns `host` unchanged when it is a valid plain host name, `host:port`, IP literal or
+/// `ldap(s)://host[:port]` (with a valid numeric port if present), and `"[REDACTED]"` for anything
+/// else (user information, invalid ports such as `ldap://svc:secret`, a path, a query, a fragment,
+/// whitespace or control characters), so `Debug` output of an unvalidated configuration never shows
+/// a credential embedded in a host entry.
 ///
 /// ```
 /// use laravel_rust_ldap_core::redact_host;
 ///
 /// assert_eq!(redact_host("ldaps://ldap.example.com:636"), "ldaps://ldap.example.com:636");
 /// assert_eq!(redact_host("ldap://svc:secret@ldap.example.com"), "[REDACTED]");
+/// assert_eq!(redact_host("ldap://svc:secret"), "[REDACTED]");
 /// assert_eq!(redact_host("ldap://ldap.example.com/?secret"), "[REDACTED]");
 /// ```
 #[must_use]
 pub fn redact_host(host: &str) -> &str {
-    let without_scheme = host
-        .strip_prefix("ldaps://")
-        .or_else(|| host.strip_prefix("ldap://"))
-        .unwrap_or(host);
-    let authority = without_scheme.strip_suffix('/').unwrap_or(without_scheme);
-    let plain = !authority.is_empty()
-        && authority
+    if host.is_empty()
+        || host.contains('@')
+        || host
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'[' | b']'));
-    if plain { host } else { "[REDACTED]" }
+            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+    {
+        return "[REDACTED]";
+    }
+
+    let (without_scheme, candidate) = if let Some(rest) = host.strip_prefix("ldaps://") {
+        (rest, std::borrow::Cow::Borrowed(host))
+    } else if let Some(rest) = host.strip_prefix("ldap://") {
+        (rest, std::borrow::Cow::Borrowed(host))
+    } else if host.contains("://") {
+        return "[REDACTED]";
+    } else {
+        (host, std::borrow::Cow::Owned(format!("ldap://{host}")))
+    };
+
+    let authority = without_scheme.strip_suffix('/').unwrap_or(without_scheme);
+    if authority.is_empty()
+        || authority.ends_with(':')
+        || !authority
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'[' | b']'))
+    {
+        return "[REDACTED]";
+    }
+
+    let Ok(parsed) = Url::parse(&candidate) else {
+        return "[REDACTED]";
+    };
+
+    if !matches!(parsed.scheme(), "ldap" | "ldaps")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.host_str().is_none_or(str::is_empty)
+        || !matches!(parsed.path(), "" | "/")
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || parsed.port() == Some(0)
+    {
+        return "[REDACTED]";
+    }
+
+    host
 }
 
 /// `Debug` view of a host list through [`redact_host`].

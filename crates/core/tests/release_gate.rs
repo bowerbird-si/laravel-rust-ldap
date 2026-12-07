@@ -1,12 +1,14 @@
 //! Regression tests for the final release-gate review: each test pins one fix.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use laravel_rust_ldap_core::{
-    AttributeValue, DistinguishedName, GroupQueryOptions, Ldap3Transport, LdapClient, LdapConnectionConfig,
-    LdapEntry, LdapError, LdapTransport, MockTransport, QueryBuilder, SearchRequest, SearchScope,
+    AttributeValue, BoxFuture, DistinguishedName, GroupQueryOptions, Ldap3Transport, LdapClient,
+    LdapConnectionConfig, LdapEntry, LdapError, LdapTransport, MockTransport, QueryBuilder, SearchRequest,
+    SearchResponse, SearchScope, TransportSession,
 };
 
 const SVC_DN: &str = "cn=svc,dc=example,dc=com";
@@ -209,6 +211,109 @@ async fn clients_built_separately_on_one_transport_share_the_session_lock() {
     assert_ne!(last.bound_as.as_deref(), Some(USER_DN));
 }
 
+struct FailingUnbindTransport {
+    session: TransportSession,
+    service_binds: AtomicUsize,
+    unbind_failures_left: AtomicUsize,
+    bound_as: Mutex<Option<String>>,
+    search_identities: Mutex<Vec<Option<String>>>,
+}
+
+impl FailingUnbindTransport {
+    fn new(unbind_failures: usize) -> Self {
+        Self {
+            session: TransportSession::new(),
+            service_binds: AtomicUsize::new(0),
+            unbind_failures_left: AtomicUsize::new(unbind_failures),
+            bound_as: Mutex::new(None),
+            search_identities: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl LdapTransport for FailingUnbindTransport {
+    fn session(&self) -> &TransportSession {
+        &self.session
+    }
+
+    fn bind<'a>(&'a self, dn: &'a str, _password: &'a str) -> BoxFuture<'a, Result<(), LdapError>> {
+        Box::pin(async move {
+            if dn == SVC_DN && self.service_binds.fetch_add(1, Ordering::SeqCst) >= 1 {
+                return Err(LdapError::Transport("service rebind failed".to_owned()));
+            }
+            *self.bound_as.lock().unwrap() = Some(dn.to_owned());
+            Ok(())
+        })
+    }
+
+    fn bind_anonymous(&self) -> BoxFuture<'_, Result<(), LdapError>> {
+        Box::pin(async move {
+            *self.bound_as.lock().unwrap() = None;
+            Ok(())
+        })
+    }
+
+    fn search<'a>(&'a self, request: &'a SearchRequest) -> BoxFuture<'a, Result<SearchResponse, LdapError>> {
+        Box::pin(async move {
+            let current = self.bound_as.lock().unwrap().clone();
+            self.search_identities.lock().unwrap().push(current);
+            if request.filter == FILTER {
+                Ok(SearchResponse::complete(vec![alice()]))
+            } else {
+                Ok(SearchResponse::complete(Vec::new()))
+            }
+        })
+    }
+
+    fn unbind(&self) -> BoxFuture<'_, Result<(), LdapError>> {
+        Box::pin(async move {
+            let left = self.unbind_failures_left.load(Ordering::SeqCst);
+            if left > 0 {
+                self.unbind_failures_left.fetch_sub(1, Ordering::SeqCst);
+                return Err(LdapError::Transport("disconnect failed".to_owned()));
+            }
+            *self.bound_as.lock().unwrap() = None;
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn failed_unbind_after_failed_service_rebind_keeps_user_bound_until_disconnect_succeeds() {
+    // First two unbinds fail (one during failed service rebind, one on the next operation);
+    // the third unbind succeeds and clears the user-bound state.
+    let transport = Arc::new(FailingUnbindTransport::new(2));
+    let client = LdapClient::with_transport(config(), transport.clone()).expect("client");
+
+    let err = client
+        .authenticate_user("(uid={user})", "alice", USER_PW, &[])
+        .await
+        .expect_err("service rebind failure");
+    assert!(matches!(err, LdapError::Transport(_)), "{err:?}");
+    assert_eq!(transport.bound_as.lock().unwrap().as_deref(), Some(USER_DN));
+
+    // Next operation retries unbind; because disconnect still fails, the search must NOT execute.
+    let err = client
+        .search(&QueryBuilder::new().where_equals("cn", "x"))
+        .await
+        .expect_err("cleanup unbind failure");
+    assert!(matches!(err, LdapError::Transport(_)), "{err:?}");
+    assert_eq!(
+        transport.search_identities.lock().unwrap().len(),
+        1,
+        "only the initial user-lookup search should have run"
+    );
+
+    // Once unbind succeeds, cleanup clears the user bind before the search executes.
+    client
+        .search(&QueryBuilder::new().where_equals("cn", "x"))
+        .await
+        .expect("search after successful cleanup");
+    let identities = transport.search_identities.lock().unwrap().clone();
+    assert_eq!(identities.len(), 2);
+    assert_ne!(identities[1].as_deref(), Some(USER_DN));
+}
+
 // Finding 3: `Ldap3Transport::bind` itself refuses empty and NUL-carrying credentials.
 
 #[tokio::test]
@@ -243,22 +348,43 @@ async fn ldap3_transport_bind_refuses_empty_dn_password_and_nul_bytes() {
 fn config_debug_and_errors_never_show_host_credentials_paths_or_queries() {
     let hosts = [
         "ldap://svc:hunter2-placeholder@ldap.example.com",
+        "ldap://svc:placeholder-password",
+        "svc:bare-placeholder-password",
+        "ldap://ldap.example.com:99999",
         "ldaps://ldap.example.com/dc=private-path",
         "ldap://ldap.example.com?private-query",
         "ldap://ldap.example.com#private-fragment",
         "ldap.example.com:389",
+        "ldaps://[::1]:636",
     ];
     let cfg = LdapConnectionConfig::with_hosts(hosts).with_base_dn("dc=example,dc=com");
     let debug = format!("{cfg:?}");
-    for secret in ["hunter2", "private-path", "private-query", "private-fragment"] {
+    for secret in [
+        "hunter2",
+        "placeholder-password",
+        "bare-placeholder-password",
+        "99999",
+        "private-path",
+        "private-query",
+        "private-fragment",
+    ] {
         assert!(!debug.contains(secret), "{debug}");
     }
     assert!(debug.contains("ldap.example.com:389"), "{debug}");
+    assert!(debug.contains("ldaps://[::1]:636"), "{debug}");
 
-    for host in hosts.iter().take(4) {
+    for host in hosts.iter().take(7) {
         let err = cfg.resolve_endpoint(host).expect_err("rejected");
         let text = format!("{err} {err:?}");
-        for secret in ["hunter2", "private-path", "private-query", "private-fragment"] {
+        for secret in [
+            "hunter2",
+            "placeholder-password",
+            "bare-placeholder-password",
+            "99999",
+            "private-path",
+            "private-query",
+            "private-fragment",
+        ] {
             assert!(!text.contains(secret), "{text}");
         }
     }
@@ -333,6 +459,18 @@ fn multi_valued_rdns_are_compared_by_their_assertions() {
 
     // An AVA that is not `type=value` never matches a literal value either.
     assert!(!DistinguishedName::new("cn=a+b,dc=x").eq_dn(&DistinguishedName::new(r"cn=a\+b,dc=x")));
+
+    // `parent_dn()` keeps the parsed multi-valued RDN structure while `parent()` keeps PHP's view.
+    let typed_parent = under_multi.parent_dn().expect("parent_dn");
+    assert!(under_multi.is_child_of(&typed_parent));
+    assert!(typed_parent.is_parent_of(&under_multi));
+    assert!(typed_parent.eq_dn(&multi));
+    assert!(!typed_parent.eq_dn(&literal));
+    assert_eq!(typed_parent.as_str(), "cn=a+uid=b,dc=example");
+    assert_eq!(
+        under_multi.parent().as_deref(),
+        Some(r"cn=a\2buid\3db,dc=example")
+    );
 }
 
 #[tokio::test]

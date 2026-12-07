@@ -470,8 +470,10 @@ impl LdapClient {
 
     /// Cleanly closes the underlying LDAP connection.
     pub async fn unbind(&self) -> Result<()> {
-        let _session = self.session().await?;
-        self.transport.unbind().await
+        let mut session = self.transport.session().lock().await;
+        self.transport.unbind().await?;
+        session.user_bound = false;
+        Ok(())
     }
 
     /// Takes the transport's session lock. When an earlier authentication was dropped between
@@ -552,9 +554,12 @@ impl LdapClient {
 
         // Restore the service-account bind whatever the user bind did. If that fails, close the
         // connection so no later operation runs as the end user (or anonymously by accident).
+        // Keep `user_bound` set unless disconnect actually succeeds, so the next operation retries
+        // cleanup before touching the transport.
         if let Err(rebind_err) = self.bind_service_locked().await {
-            let _ = self.transport.unbind().await;
-            session.user_bound = false;
+            if self.transport.unbind().await.is_ok() {
+                session.user_bound = false;
+            }
             return match bind_outcome {
                 Ok(()) | Err(LdapError::BindFailed { .. }) => Err(rebind_err),
                 Err(other) => Err(other),

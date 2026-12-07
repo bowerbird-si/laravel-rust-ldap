@@ -131,8 +131,7 @@ fuzz_target!(|data: &[u8]| {
             // a single value holding `+` (as in PHP), which is a different DN.
             let multi_valued = dn.parsed_rdns().iter().any(|rdn| rdn.is_multi_valued());
             assert_eq!(dn.eq_dn(&again), !multi_valued);
-            if !multi_valued
-                && let Some(parent) = dn.parent_dn()
+            if let Some(parent) = dn.parent_dn()
                 && !parent.is_empty()
             {
                 assert!(dn.is_child_of(&parent));

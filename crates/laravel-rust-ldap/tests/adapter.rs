@@ -203,15 +203,17 @@ fn a_password_without_a_username_is_a_configuration_error_not_an_anonymous_bind(
 fn ldap_config_debug_redacts_hosts_carrying_credentials_or_paths() {
     let env = Env::from_iter([(
         "LDAP_HOSTS",
-        "ldap://svc:hunter2-placeholder@ldap.example.com,ldap://ldap.example.com/?private-query,ldap2.example.com",
+        "ldap://svc:hunter2-placeholder@ldap.example.com,ldap://svc:placeholder-password,ldap://ldap.example.com/?private-query,ldap2.example.com",
     )]);
     let cfg = LdapConfig::from_env(&env);
     let debug = format!("{cfg:?}");
     assert!(!debug.contains("hunter2-placeholder"), "{debug}");
+    assert!(!debug.contains("placeholder-password"), "{debug}");
     assert!(!debug.contains("private-query"), "{debug}");
     assert!(debug.contains("ldap2.example.com"), "{debug}");
     let err = cfg.to_connection_config().expect_err("credential host");
     assert!(!err.to_string().contains("hunter2-placeholder"), "{err}");
+    assert!(!err.to_string().contains("placeholder-password"), "{err}");
 }
 
 #[tokio::test]
