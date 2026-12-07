@@ -1,0 +1,221 @@
+{
+  "cases": [
+    {
+      "id": "query-empty-default",
+      "fn": "query_compile",
+      "ops": []
+    },
+    {
+      "id": "query-where-equals",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_equals", "attr": "cn", "value": "John Doe" }
+      ]
+    },
+    {
+      "id": "query-where-equals-injection",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_equals", "attr": "uid", "value": "admin)(|(uid=*" }
+      ]
+    },
+    {
+      "id": "query-where-not-equals",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_not_equals", "attr": "cn", "value": "Guest" }
+      ]
+    },
+    {
+      "id": "query-where-approx",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_approx", "attr": "sn", "value": "Smith" }
+      ]
+    },
+    {
+      "id": "query-where-gte-lte",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where", "attr": "uidNumber", "operator": ">=", "value": "1000" },
+        { "op": "where", "attr": "uidNumber", "operator": "<=", "value": "2000" }
+      ]
+    },
+    {
+      "id": "query-where-between",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_between", "attr": "uidNumber", "values": ["100", "500"] }
+      ]
+    },
+    {
+      "id": "query-where-has",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_has", "attr": "mail" }
+      ]
+    },
+    {
+      "id": "query-where-not-has",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_not_has", "attr": "mail" }
+      ]
+    },
+    {
+      "id": "query-where-contains",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_contains", "attr": "cn", "value": "admin" }
+      ]
+    },
+    {
+      "id": "query-where-not-contains",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_not_contains", "attr": "cn", "value": "guest" }
+      ]
+    },
+    {
+      "id": "query-where-starts-with",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_starts_with", "attr": "sn", "value": "Mc" }
+      ]
+    },
+    {
+      "id": "query-where-not-starts-with",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_not_starts_with", "attr": "sn", "value": "Test" }
+      ]
+    },
+    {
+      "id": "query-where-ends-with",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_ends_with", "attr": "mail", "value": "@example.com" }
+      ]
+    },
+    {
+      "id": "query-where-not-ends-with",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_not_ends_with", "attr": "mail", "value": "@blocked.test" }
+      ]
+    },
+    {
+      "id": "query-where-in",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_in", "attr": "uid", "values": ["alice", "bob", "carol"] }
+      ]
+    },
+    {
+      "id": "query-where-in-single",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_in", "attr": "uid", "values": ["alice"] }
+      ]
+    },
+    {
+      "id": "query-where-in-empty",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_in", "attr": "uid", "values": [] }
+      ]
+    },
+    {
+      "id": "query-and-flattened",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_equals", "attr": "objectclass", "value": "person" },
+        { "op": "where_equals", "attr": "uid", "value": "alice" },
+        { "op": "where_ends_with", "attr": "mail", "value": "@example.com" }
+      ]
+    },
+    {
+      "id": "query-or-flattened",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "or_where_equals", "attr": "uid", "value": "alice" },
+        { "op": "or_where_equals", "attr": "mail", "value": "alice@example.com" },
+        { "op": "or_where_equals", "attr": "cn", "value": "Alice" }
+      ]
+    },
+    {
+      "id": "query-nested-and-or",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_equals", "attr": "objectclass", "value": "person" },
+        {
+          "op": "or_group",
+          "ops": [
+            { "op": "where_equals", "attr": "uid", "value": "alice" },
+            { "op": "where_equals", "attr": "mail", "value": "alice@example.com" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "query-nested-or-and",
+      "fn": "query_compile",
+      "ops": [
+        {
+          "op": "or_group",
+          "ops": [
+            {
+              "op": "and_group",
+              "ops": [
+                { "op": "where_equals", "attr": "givenName", "value": "Alice" },
+                { "op": "where_equals", "attr": "sn", "value": "Smith" }
+              ]
+            },
+            {
+              "op": "and_group",
+              "ops": [
+                { "op": "where_equals", "attr": "givenName", "value": "Bob" },
+                { "op": "where_equals", "attr": "sn", "value": "Jones" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "query-not-group",
+      "fn": "query_compile",
+      "ops": [
+        {
+          "op": "not_group",
+          "ops": [
+            { "op": "where_equals", "attr": "objectclass", "value": "person" },
+            { "op": "where_equals", "attr": "disabled", "value": "true" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "query-raw-filter",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_equals", "attr": "objectclass", "value": "user" },
+        { "op": "raw_filter", "filter": "(memberOf:1.2.840.113556.1.4.1941:=cn=Admins,dc=example,dc=com)" }
+      ]
+    },
+    {
+      "id": "query-where-anr",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_anr", "attr": "anr", "value": "John Doe" }
+      ]
+    },
+    {
+      "id": "query-nul-and-utf8",
+      "fn": "query_compile",
+      "ops": [
+        { "op": "where_equals", "attr": "cn", "value_hex": "4dc3bc6c6c65720074657374" }
+      ]
+    }
+  ]
+}

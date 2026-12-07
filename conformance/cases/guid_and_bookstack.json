@@ -1,0 +1,63 @@
+{
+  "cases": [
+    {
+      "id": "guid-binary-to-string-ad",
+      "fn": "guid_from_binary",
+      "binary_hex": "27012b2f56b4c845b8e325c89e4a1f90"
+    },
+    {
+      "id": "guid-binary-to-string-zero-padded",
+      "fn": "guid_from_binary",
+      "binary_hex": "0102030405060708090a0b0c0d0e0f10"
+    },
+    {
+      "id": "guid-string-to-binary-roundtrip",
+      "fn": "guid_from_string",
+      "value": "2f2b0127-b456-45c8-b8e3-25c89e4a1f90"
+    },
+    {
+      "id": "guid-string-uppercase",
+      "fn": "guid_from_string",
+      "value": "2F2B0127-B456-45C8-B8E3-25C89E4A1F90"
+    },
+    {
+      "id": "guid-string-invalid-short",
+      "fn": "guid_from_string",
+      "value": "2f2b0127-b456-45c8-b8e3"
+    },
+    {
+      "id": "guid-string-invalid-chars",
+      "fn": "guid_from_string",
+      "value": "zzzzzzzz-b456-45c8-b8e3-25c89e4a1f90"
+    },
+    {
+      "id": "bookstack-user-filter-dollar-injection",
+      "fn": "bookstack_user_filter",
+      "template": "(&(uid=${user}))",
+      "value": "alice)(|(uid=*"
+    },
+    {
+      "id": "bookstack-user-filter-braces-backslash",
+      "fn": "bookstack_user_filter",
+      "template": "(&(sAMAccountName={user})(objectClass=user))",
+      "value": "corp\\bob*"
+    },
+    {
+      "id": "bookstack-user-filter-nul-byte",
+      "fn": "bookstack_user_filter",
+      "template": "(&(uid=${user})(mail=*))",
+      "value_hex": "61646d696e00"
+    },
+    {
+      "id": "bookstack-group-names-extract",
+      "fn": "bookstack_group_names",
+      "group_dns": [
+        "cn=Admins,ou=Groups,dc=example,dc=com",
+        "CN=Engineering\\, Core,ou=Groups,dc=example,dc=com",
+        "cn=Admins,ou=Legacy,dc=example,dc=com",
+        "invalid-group-dn",
+        "cn=Editors,ou=Groups,dc=example,dc=com"
+      ]
+    }
+  ]
+}

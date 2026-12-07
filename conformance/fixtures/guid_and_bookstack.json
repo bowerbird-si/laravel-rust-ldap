@@ -1,0 +1,116 @@
+{
+    "generated_by": {
+        "generator": "conformance/php/generate.php",
+        "php": "8.4.27",
+        "packages": {
+            "brick/math": "1.0.0",
+            "carbonphp/carbon-doctrine-types": "3.2.1",
+            "directorytree/ldaprecord": "v4.1.3",
+            "directorytree/ldaprecord-laravel": "v4.0.6",
+            "doctrine/inflector": "2.1.1",
+            "illuminate/collections": "v13.45.0",
+            "illuminate/conditionable": "v13.45.0",
+            "illuminate/contracts": "v13.45.0",
+            "illuminate/macroable": "v13.45.0",
+            "illuminate/reflection": "v13.45.0",
+            "illuminate/support": "v13.45.0",
+            "nesbot/carbon": "3.15.2",
+            "psr/clock": "1.0.0",
+            "psr/container": "2.0.2",
+            "psr/log": "3.0.2",
+            "psr/simple-cache": "3.0.0",
+            "ramsey/collection": "2.1.1",
+            "ramsey/uuid": "4.10.0",
+            "symfony/clock": "v8.2.0",
+            "symfony/polyfill-mbstring": "v1.44.1",
+            "symfony/polyfill-php84": "v1.43.0",
+            "symfony/polyfill-php85": "v1.44.0",
+            "symfony/polyfill-php86": "v1.44.1",
+            "symfony/polyfill-time": "v1.42.0",
+            "symfony/translation": "v8.2.0",
+            "symfony/translation-contracts": "v3.8.1",
+            "voku/portable-ascii": "2.1.1"
+        }
+    },
+    "group": "guid_and_bookstack",
+    "cases": [
+        {
+            "id": "guid-binary-to-string-ad",
+            "out": {
+                "string": "2f2b0127-b456-45c8-b8e3-25c89e4a1f90",
+                "hex": "27012b2f56b4c845b8e325c89e4a1f90",
+                "encoded_hex": "\\27\\01\\2b\\2f\\56\\b4\\c8\\45\\b8\\e3\\25\\c8\\9e\\4a\\1f\\90",
+                "binary_hex": "27012b2f56b4c845b8e325c89e4a1f90"
+            }
+        },
+        {
+            "id": "guid-binary-to-string-zero-padded",
+            "out": {
+                "string": "04030201-0605-0807-090a-0b0c0d0e0f10",
+                "hex": "0102030405060708090a0b0c0d0e0f10",
+                "encoded_hex": "\\01\\02\\03\\04\\05\\06\\07\\08\\09\\0a\\0b\\0c\\0d\\0e\\0f\\10",
+                "binary_hex": "0102030405060708090a0b0c0d0e0f10"
+            }
+        },
+        {
+            "id": "guid-string-to-binary-roundtrip",
+            "out": {
+                "valid": true,
+                "string": "2f2b0127-b456-45c8-b8e3-25c89e4a1f90",
+                "hex": "27012b2f56b4c845b8e325c89e4a1f90",
+                "encoded_hex": "\\27\\01\\2b\\2f\\56\\b4\\c8\\45\\b8\\e3\\25\\c8\\9e\\4a\\1f\\90",
+                "binary_hex": "27012b2f56b4c845b8e325c89e4a1f90"
+            }
+        },
+        {
+            "id": "guid-string-uppercase",
+            "out": {
+                "valid": true,
+                "string": "2F2B0127-B456-45C8-B8E3-25C89E4A1F90",
+                "hex": "27012B2F56B4C845B8E325C89E4A1F90",
+                "encoded_hex": "\\27\\01\\2B\\2F\\56\\B4\\C8\\45\\B8\\E3\\25\\C8\\9E\\4A\\1F\\90",
+                "binary_hex": "27012b2f56b4c845b8e325c89e4a1f90"
+            }
+        },
+        {
+            "id": "guid-string-invalid-short",
+            "out": {
+                "valid": false
+            }
+        },
+        {
+            "id": "guid-string-invalid-chars",
+            "out": {
+                "valid": false
+            }
+        },
+        {
+            "id": "bookstack-user-filter-dollar-injection",
+            "out": {
+                "filter": "(&(uid=alice\\29\\28|\\28uid=\\2a))"
+            }
+        },
+        {
+            "id": "bookstack-user-filter-braces-backslash",
+            "out": {
+                "filter": "(&(sAMAccountName=corp\\5cbob\\2a)(objectClass=user))"
+            }
+        },
+        {
+            "id": "bookstack-user-filter-nul-byte",
+            "out": {
+                "filter": "(&(uid=admin\\00)(mail=*))"
+            }
+        },
+        {
+            "id": "bookstack-group-names-extract",
+            "out": {
+                "names": [
+                    "Admins",
+                    "Engineering, Core",
+                    "Editors"
+                ]
+            }
+        }
+    ]
+}

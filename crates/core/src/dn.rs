@@ -1,0 +1,619 @@
+//! RFC 4514 Distinguished Name parsing, normalization, inspection, and construction.
+//!
+//! Mirrors `LdapRecord\Models\Attributes\DistinguishedName` and
+//! `LdapRecord\Models\Attributes\DistinguishedNameBuilder`.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
+
+use crate::error::{LdapError, Result};
+use crate::escape::escape_dn_value;
+use crate::guid::hex_nibble;
+
+/// A single Relative Distinguished Name component (`attribute=value`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Rdn {
+    attribute: String,
+    /// Unescaped attribute value.
+    value: String,
+}
+
+impl Rdn {
+    /// Creates a new RDN from an attribute name and an unescaped value.
+    #[must_use]
+    pub fn new(attribute: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            attribute: attribute.into(),
+            value: value.into(),
+        }
+    }
+
+    /// Returns the attribute type (e.g. `cn`, `ou`, `dc`).
+    #[must_use]
+    pub fn attribute(&self) -> &str {
+        &self.attribute
+    }
+
+    /// Returns the unescaped attribute value.
+    #[must_use]
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+
+    /// Formats this RDN as `attribute=<escaped-value>` using RFC 4514 DN escaping.
+    #[must_use]
+    pub fn to_escaped_string(&self) -> String {
+        format!("{}={}", self.attribute, escape_dn_value(&self.value))
+    }
+
+    /// Returns a canonicalized `(lowercase_attr, lowercase_escaped_value)` pair for comparison.
+    #[must_use]
+    pub fn normalized(&self) -> String {
+        format!(
+            "{}={}",
+            self.attribute.to_ascii_lowercase(),
+            escape_dn_value(&self.value).to_ascii_lowercase()
+        )
+    }
+}
+
+impl fmt::Display for Rdn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_escaped_string())
+    }
+}
+
+/// Parsed RFC 4514 Distinguished Name (DN).
+///
+/// Mirrors `LdapRecord\Models\Attributes\DistinguishedName`.
+///
+/// ```
+/// use laravel_rust_ldap_core::DistinguishedName;
+///
+/// let dn = DistinguishedName::parse(r"cn=Doe\, Jane,ou=Users,dc=example,dc=com")?;
+/// assert_eq!(dn.first_value(), Some("Doe, Jane"));
+/// assert_eq!(dn.first_attribute(), Some("cn"));
+/// assert_eq!(dn.parent().as_deref(), Some("ou=Users,dc=example,dc=com"));
+/// assert!(dn.is_descendant_of(&DistinguishedName::new("dc=example,dc=com")));
+/// # Ok::<(), laravel_rust_ldap_core::LdapError>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DistinguishedName {
+    raw: String,
+    rdns: Vec<Rdn>,
+}
+
+impl DistinguishedName {
+    /// Creates a [`DistinguishedName`] from a string, trimming outer whitespace.
+    ///
+    /// Invalid or empty strings yield an empty DN (`is_empty() == true`), matching
+    /// `LdapRecord\Models\Attributes\DistinguishedName::make`.
+    #[must_use]
+    pub fn new(value: impl AsRef<str>) -> Self {
+        let raw = value.as_ref().trim().to_owned();
+        let rdns = parse_rdns(&raw).unwrap_or_default();
+        Self { raw, rdns }
+    }
+
+    /// Parses a Distinguished Name strictly, returning [`LdapError::InvalidDn`] when empty or
+    /// syntactically invalid.
+    pub fn parse(value: &str) -> Result<Self> {
+        let raw = value.trim().to_owned();
+        if raw.is_empty() {
+            return Err(LdapError::InvalidDn(
+                "Distinguished Name must not be empty".to_owned(),
+            ));
+        }
+        if raw.contains('\0') {
+            return Err(LdapError::InvalidDn(
+                "Distinguished Name must not contain NUL bytes".to_owned(),
+            ));
+        }
+        let rdns = parse_rdns(&raw)?;
+        if rdns.is_empty() || rdns.iter().all(|r| r.value.trim().is_empty()) {
+            return Err(LdapError::InvalidDn(
+                "Distinguished Name contains no non-empty RDN values".to_owned(),
+            ));
+        }
+        Ok(Self { raw, rdns })
+    }
+
+    /// Starts a [`DistinguishedNameBuilder`] optionally seeded with `initial`.
+    ///
+    /// PHP equivalent: `DistinguishedName::build` / `DistinguishedName::of`.
+    #[must_use]
+    pub fn builder(initial: Option<&str>) -> DistinguishedNameBuilder {
+        DistinguishedNameBuilder::new(initial)
+    }
+
+    /// Returns `true` when `value` parses as a non-empty Distinguished Name.
+    ///
+    /// PHP equivalent: `DistinguishedName::isValid`.
+    #[must_use]
+    pub fn is_valid(value: &str) -> bool {
+        !Self::new(value).is_empty()
+    }
+
+    /// Returns the raw trimmed Distinguished Name string.
+    ///
+    /// PHP equivalent: `DistinguishedName::get`.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.raw
+    }
+
+    /// Returns `true` when the DN has no non-empty RDN values.
+    ///
+    /// PHP equivalent: `DistinguishedName::isEmpty`.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rdns.is_empty() || self.rdns.iter().all(|r| r.value.trim().is_empty())
+    }
+
+    /// Returns the parsed [`Rdn`] slice from most specific (leftmost) to root (rightmost).
+    #[must_use]
+    pub fn parsed_rdns(&self) -> &[Rdn] {
+        &self.rdns
+    }
+
+    /// Returns the escaped RDN components (`["cn=Jane Doe", "ou=Users", ...]`).
+    ///
+    /// PHP equivalent: `DistinguishedName::components`.
+    #[must_use]
+    pub fn components(&self) -> Vec<String> {
+        self.rdns.iter().map(Rdn::to_escaped_string).collect()
+    }
+
+    /// Returns the RDN strings in RFC 4514 escaped form (`["cn=Jane Doe", "ou=Users", ...]`).
+    ///
+    /// PHP equivalent: `DistinguishedName::rdns`.
+    #[must_use]
+    pub fn rdns(&self) -> Vec<String> {
+        self.components()
+    }
+
+    /// Returns the attribute type names of each RDN in order (`["cn", "ou", "dc", "dc"]`).
+    ///
+    /// PHP equivalent: `DistinguishedName::attributes`.
+    #[must_use]
+    pub fn attributes(&self) -> Vec<&str> {
+        self.rdns.iter().map(Rdn::attribute).collect()
+    }
+
+    /// Returns the unescaped attribute values of each RDN in order.
+    ///
+    /// PHP equivalent: `DistinguishedName::values`.
+    #[must_use]
+    pub fn values(&self) -> Vec<&str> {
+        self.rdns.iter().map(Rdn::value).collect()
+    }
+
+    /// Returns an associative map of lowercased attribute type -> list of unescaped values.
+    ///
+    /// PHP equivalent: `DistinguishedName::assoc`.
+    #[must_use]
+    pub fn assoc(&self) -> BTreeMap<String, Vec<String>> {
+        let mut map: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for rdn in &self.rdns {
+            map.entry(rdn.attribute.to_ascii_lowercase())
+                .or_default()
+                .push(rdn.value.clone());
+        }
+        map
+    }
+
+    /// Returns the first (leftmost) escaped RDN string (e.g. `cn=Jane Doe`).
+    ///
+    /// PHP equivalent: `DistinguishedName::relative` / `DistinguishedName::first`.
+    #[must_use]
+    pub fn first_rdn(&self) -> Option<String> {
+        self.rdns.first().map(Rdn::to_escaped_string)
+    }
+
+    /// Alias for [`Self::first_rdn`], matching `DistinguishedName::relative`.
+    #[must_use]
+    pub fn relative(&self) -> Option<String> {
+        self.first_rdn()
+    }
+
+    /// Returns the first (leftmost) RDN's attribute type (e.g. `cn`).
+    ///
+    /// PHP equivalent: `DistinguishedName::head`.
+    #[must_use]
+    pub fn first_attribute(&self) -> Option<&str> {
+        self.rdns.first().map(Rdn::attribute)
+    }
+
+    /// Returns the first (leftmost) RDN's unescaped value (e.g. extracting a group's CN).
+    ///
+    /// PHP equivalent: `DistinguishedName::name`.
+    #[must_use]
+    pub fn first_value(&self) -> Option<&str> {
+        self.rdns.first().map(Rdn::value)
+    }
+
+    /// Alias for [`Self::first_value`], matching `DistinguishedName::name`.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        self.first_value()
+    }
+
+    /// Returns the parent Distinguished Name string, or `None` for single-RDN or empty DNs.
+    ///
+    /// PHP equivalent: `DistinguishedName::parent`.
+    #[must_use]
+    pub fn parent(&self) -> Option<String> {
+        if self.rdns.len() <= 1 {
+            return None;
+        }
+        let parent = self.rdns[1..]
+            .iter()
+            .map(Rdn::to_escaped_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        if parent.is_empty() { None } else { Some(parent) }
+    }
+
+    /// Returns the parent as a parsed [`DistinguishedName`], or `None` if no parent exists.
+    #[must_use]
+    pub fn parent_dn(&self) -> Option<Self> {
+        self.parent().map(Self::new)
+    }
+
+    /// Returns a canonicalized lowercase DN string for case-insensitive DN comparison.
+    #[must_use]
+    pub fn normalized(&self) -> String {
+        self.rdns
+            .iter()
+            .map(Rdn::normalized)
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// Returns `true` if `self` and `other` represent the same DN (case-insensitive attribute
+    /// types and values, normalized whitespace/escaping).
+    #[must_use]
+    pub fn eq_dn(&self, other: &Self) -> bool {
+        !self.is_empty() && !other.is_empty() && self.normalized() == other.normalized()
+    }
+
+    /// Returns `true` if `self` is a direct child of `parent`.
+    ///
+    /// PHP equivalent: `DistinguishedName::isChildOf`.
+    #[must_use]
+    pub fn is_child_of(&self, parent: &Self) -> bool {
+        let Some(my_parent) = self.parent_dn() else {
+            return false;
+        };
+        my_parent.eq_dn(parent)
+    }
+
+    /// Returns `true` if `self` is the direct parent of `child`.
+    ///
+    /// PHP equivalent: `DistinguishedName::isParentOf`.
+    #[must_use]
+    pub fn is_parent_of(&self, child: &Self) -> bool {
+        child.is_child_of(self)
+    }
+
+    /// Returns `true` if `self` is a strict descendant inside `ancestor` (at any depth).
+    ///
+    /// PHP equivalent: `DistinguishedName::isDescendantOf`.
+    #[must_use]
+    pub fn is_descendant_of(&self, ancestor: &Self) -> bool {
+        if self.is_empty() || ancestor.is_empty() || self.rdns.len() <= ancestor.rdns.len() {
+            return false;
+        }
+        let suffix = &self.rdns[self.rdns.len() - ancestor.rdns.len()..];
+        suffix
+            .iter()
+            .zip(ancestor.rdns.iter())
+            .all(|(a, b)| a.normalized() == b.normalized())
+    }
+
+    /// Alias for [`Self::is_descendant_of`].
+    #[must_use]
+    pub fn in_dn(&self, ancestor: &Self) -> bool {
+        self.is_descendant_of(ancestor)
+    }
+
+    /// Returns `true` if `self` is a strict ancestor of `descendant`.
+    ///
+    /// PHP equivalent: `DistinguishedName::isAncestorOf`.
+    #[must_use]
+    pub fn is_ancestor_of(&self, descendant: &Self) -> bool {
+        descendant.is_descendant_of(self)
+    }
+
+    /// Returns `true` if `self` and `other` share the same direct parent DN.
+    ///
+    /// PHP equivalent: `DistinguishedName::isSiblingOf`.
+    #[must_use]
+    pub fn is_sibling_of(&self, other: &Self) -> bool {
+        match (self.parent_dn(), other.parent_dn()) {
+            (Some(a), Some(b)) => a.eq_dn(&b),
+            _ => false,
+        }
+    }
+}
+
+impl fmt::Display for DistinguishedName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.raw)
+    }
+}
+
+impl FromStr for DistinguishedName {
+    type Err = LdapError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        Self::parse(s)
+    }
+}
+
+/// Fluent builder for constructing escaped RFC 4514 Distinguished Names.
+///
+/// Mirrors `LdapRecord\Models\Attributes\DistinguishedNameBuilder`.
+///
+/// ```
+/// use laravel_rust_ldap_core::DistinguishedNameBuilder;
+///
+/// let dn = DistinguishedNameBuilder::new(Some("ou=Users,dc=example,dc=com"))
+///     .prepend("cn", "Doe, Jane")
+///     .build();
+/// assert_eq!(dn.as_str(), r"cn=Doe\2c Jane,ou=Users,dc=example,dc=com");
+/// ```
+#[derive(Clone, Debug, Default)]
+pub struct DistinguishedNameBuilder {
+    rdns: Vec<Rdn>,
+    reverse: bool,
+}
+
+impl DistinguishedNameBuilder {
+    /// Creates a builder optionally initialized from an existing DN string.
+    #[must_use]
+    pub fn new(initial: Option<&str>) -> Self {
+        let rdns = initial
+            .map(|s| DistinguishedName::new(s).rdns)
+            .unwrap_or_default();
+        Self { rdns, reverse: false }
+    }
+
+    /// Prepends a new RDN (`attribute=value`) to the start (left) of the DN.
+    ///
+    /// PHP equivalent: `DistinguishedNameBuilder::prepend`.
+    #[must_use]
+    pub fn prepend(mut self, attribute: impl AsRef<str>, value: impl AsRef<str>) -> Self {
+        self.rdns
+            .insert(0, Rdn::new(attribute.as_ref().trim(), value.as_ref().trim()));
+        self
+    }
+
+    /// Appends a new RDN (`attribute=value`) to the end (right) of the DN.
+    ///
+    /// PHP equivalent: `DistinguishedNameBuilder::append`.
+    #[must_use]
+    pub fn append(mut self, attribute: impl AsRef<str>, value: impl AsRef<str>) -> Self {
+        self.rdns
+            .push(Rdn::new(attribute.as_ref().trim(), value.as_ref().trim()));
+        self
+    }
+
+    /// Removes `amount` RDNs from the end (right) of the DN.
+    ///
+    /// PHP equivalent: `DistinguishedNameBuilder::pop`.
+    #[must_use]
+    pub fn pop(mut self, amount: usize) -> Self {
+        let new_len = self.rdns.len().saturating_sub(amount);
+        self.rdns.truncate(new_len);
+        self
+    }
+
+    /// Removes `amount` RDNs from the beginning (left) of the DN.
+    ///
+    /// PHP equivalent: `DistinguishedNameBuilder::shift`.
+    #[must_use]
+    pub fn shift(mut self, amount: usize) -> Self {
+        let drop = amount.min(self.rdns.len());
+        self.rdns.drain(0..drop);
+        self
+    }
+
+    /// Reverses RDN ordering when building the final Distinguished Name.
+    ///
+    /// PHP equivalent: `DistinguishedNameBuilder::reverse`.
+    #[must_use]
+    pub fn reverse(mut self) -> Self {
+        self.reverse = true;
+        self
+    }
+
+    /// Builds the escaped [`DistinguishedName`].
+    ///
+    /// PHP equivalent: `DistinguishedNameBuilder::get`.
+    #[must_use]
+    pub fn build(&self) -> DistinguishedName {
+        let ordered: Vec<Rdn> = if self.reverse {
+            self.rdns.iter().rev().cloned().collect()
+        } else {
+            self.rdns.clone()
+        };
+        let raw = ordered
+            .iter()
+            .map(Rdn::to_escaped_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        DistinguishedName { raw, rdns: ordered }
+    }
+}
+
+/// Parses an RFC 4514 Distinguished Name into its constituent [`Rdn`] list.
+fn parse_rdns(input: &str) -> Result<Vec<Rdn>> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let raw_segments = split_unescaped_commas(trimmed)?;
+    let mut rdns = Vec::with_capacity(raw_segments.len());
+
+    for seg in raw_segments {
+        let seg = seg.trim();
+        if seg.is_empty() {
+            return Err(LdapError::InvalidDn("empty RDN component in DN".to_owned()));
+        }
+        let (attr, raw_val) = split_rdn_attr_value(seg)?;
+        let attr = attr.trim();
+        if attr.is_empty() || !is_valid_attr_type(attr) {
+            return Err(LdapError::InvalidDn(format!(
+                "invalid RDN attribute type `{attr}`"
+            )));
+        }
+        let value = unescape_dn_value(raw_val)?;
+        rdns.push(Rdn {
+            attribute: attr.to_owned(),
+            value,
+        });
+    }
+
+    Ok(rdns)
+}
+
+fn is_valid_attr_type(attr: &str) -> bool {
+    let bytes = attr.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    // RFC 4514 descr = keychar *(keychar) or numericoid
+    if bytes[0].is_ascii_alphabetic() {
+        bytes.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'-')
+    } else if bytes[0].is_ascii_digit() {
+        bytes.iter().all(|&b| b.is_ascii_digit() || b == b'.')
+    } else {
+        false
+    }
+}
+
+fn split_unescaped_commas(input: &str) -> Result<Vec<&str>> {
+    let mut parts = Vec::new();
+    let bytes = input.as_bytes();
+    let mut start = 0;
+    let mut i = 0;
+    let mut in_quotes = false;
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                if i + 1 >= bytes.len() {
+                    return Err(LdapError::InvalidDn("dangling backslash escape in DN".to_owned()));
+                }
+                i += 2;
+            }
+            b'"' => {
+                in_quotes = !in_quotes;
+                i += 1;
+            }
+            b',' if !in_quotes => {
+                parts.push(&input[start..i]);
+                start = i + 1;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+
+    if in_quotes {
+        return Err(LdapError::InvalidDn("unterminated quote in DN".to_owned()));
+    }
+
+    parts.push(&input[start..]);
+    Ok(parts)
+}
+
+fn split_rdn_attr_value(segment: &str) -> Result<(&str, &str)> {
+    let bytes = segment.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'=' {
+            return Ok((&segment[..i], &segment[i + 1..]));
+        }
+        i += 1;
+    }
+    Err(LdapError::InvalidDn(format!("RDN `{segment}` is missing `=`")))
+}
+
+/// Unescapes an RFC 4514 RDN attribute value (handling `\XX`, `\<special>`, and unescaped
+/// leading/trailing whitespace trimming).
+fn unescape_dn_value(raw: &str) -> Result<String> {
+    // Trim leading unescaped spaces.
+    let bytes = raw.as_bytes();
+    let mut start = 0;
+    while start < bytes.len() && bytes[start] == b' ' {
+        start += 1;
+    }
+
+    // Parse remaining bytes, tracking whether the last emitted character was an escaped space
+    // so we only trim trailing *unescaped* spaces.
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len() - start);
+    let mut last_non_trim_len = 0usize;
+    let mut i = start;
+
+    // Optional legacy RFC 2253 quoted value ("...")
+    if i < bytes.len() && bytes[i] == b'"' {
+        let trimmed_end = raw[i..].trim_end();
+        if trimmed_end.len() >= 2 && trimmed_end.ends_with('"') {
+            let inner = &trimmed_end.as_bytes()[1..trimmed_end.len() - 1];
+            let mut j = 0;
+            while j < inner.len() {
+                if inner[j] == b'\\' && j + 1 < inner.len() {
+                    if j + 2 < inner.len()
+                        && let (Some(hi), Some(lo)) = (hex_nibble(inner[j + 1]), hex_nibble(inner[j + 2]))
+                    {
+                        out.push((hi << 4) | lo);
+                        j += 3;
+                        continue;
+                    }
+                    out.push(inner[j + 1]);
+                    j += 2;
+                } else {
+                    out.push(inner[j]);
+                    j += 1;
+                }
+            }
+            return Ok(String::from_utf8_lossy(&out).into_owned());
+        }
+    }
+
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            if i + 1 >= bytes.len() {
+                return Err(LdapError::InvalidDn("dangling backslash in RDN value".to_owned()));
+            }
+            if i + 2 < bytes.len()
+                && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+            {
+                out.push((hi << 4) | lo);
+                last_non_trim_len = out.len();
+                i += 3;
+                continue;
+            }
+            out.push(bytes[i + 1]);
+            last_non_trim_len = out.len();
+            i += 2;
+            continue;
+        }
+        out.push(bytes[i]);
+        if bytes[i] != b' ' {
+            last_non_trim_len = out.len();
+        }
+        i += 1;
+    }
+
+    out.truncate(last_non_trim_len);
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}

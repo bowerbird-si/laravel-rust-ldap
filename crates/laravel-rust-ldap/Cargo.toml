@@ -4,7 +4,7 @@ description = "Rust port of directorytree/ldaprecord-laravel: pure-Rust LDAP cli
 documentation = "https://docs.rs/laravel-rust-ldap"
 readme = "README.md"
 keywords = ["laravel", "ldap", "ldaprecord-laravel", "directorytree"]
-categories = ["web-programming"]
+categories = ["authentication", "web-programming"]
 include = ["src/**", "examples/**", "README.md", "LICENSE", "NOTICE", "Cargo.toml"]
 version.workspace = true
 edition.workspace = true
@@ -15,6 +15,12 @@ homepage.workspace = true
 authors.workspace = true
 
 [dependencies]
+laravel-rust.workspace = true
+laravel-rust-ldap-core.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

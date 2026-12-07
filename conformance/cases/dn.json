@@ -1,0 +1,109 @@
+{
+  "cases": [
+    {
+      "id": "dn-standard-user",
+      "fn": "dn_parse",
+      "dn": "cn=Jane Doe,ou=Users,dc=example,dc=com"
+    },
+    {
+      "id": "dn-escaped-comma",
+      "fn": "dn_parse",
+      "dn": "cn=Doe\\, Jane,ou=Engineering,dc=example,dc=com"
+    },
+    {
+      "id": "dn-hex-escaped-comma",
+      "fn": "dn_parse",
+      "dn": "cn=Doe\\2c Jane,ou=Engineering,dc=example,dc=com"
+    },
+    {
+      "id": "dn-escaped-specials",
+      "fn": "dn_parse",
+      "dn": "cn=A\\+B\\\"\\\\\\<\\>\\;\\=,ou=Test,dc=example,dc=com"
+    },
+    {
+      "id": "dn-hex-escaped-utf8",
+      "fn": "dn_parse_utf8",
+      "dn": "cn=M\\c3\\bcller,dc=example,dc=com"
+    },
+    {
+      "id": "dn-assoc-casing",
+      "fn": "dn_assoc",
+      "dn": "cn=foo,dc=bar,DC=baz"
+    },
+    {
+      "id": "dn-single-rdn",
+      "fn": "dn_parse",
+      "dn": "dc=com"
+    },
+    {
+      "id": "dn-empty",
+      "fn": "dn_parse",
+      "dn": ""
+    },
+    {
+      "id": "dn-invalid",
+      "fn": "dn_parse",
+      "dn": "not-a-valid-dn"
+    },
+    {
+      "id": "dn-whitespace-around-separators",
+      "fn": "dn_parse",
+      "dn": "cn=Jane Doe, ou=Users , dc=example, dc=com"
+    },
+    {
+      "id": "dn-relations-child-parent",
+      "fn": "dn_relations",
+      "a": "cn=Jane Doe,ou=Users,dc=example,dc=com",
+      "b": "ou=Users,dc=example,dc=com"
+    },
+    {
+      "id": "dn-relations-grandchild",
+      "fn": "dn_relations",
+      "a": "cn=Jane Doe,ou=Sub,ou=Users,dc=example,dc=com",
+      "b": "dc=example,dc=com"
+    },
+    {
+      "id": "dn-relations-case-insensitive",
+      "fn": "dn_relations",
+      "a": "CN=Jane Doe,OU=USERS,DC=EXAMPLE,DC=COM",
+      "b": "ou=users,dc=example,dc=com"
+    },
+    {
+      "id": "dn-relations-siblings",
+      "fn": "dn_relations",
+      "a": "cn=Alice,ou=Users,dc=example,dc=com",
+      "b": "cn=Bob,ou=Users,dc=example,dc=com"
+    },
+    {
+      "id": "dn-relations-unrelated",
+      "fn": "dn_relations",
+      "a": "cn=Alice,ou=Sales,dc=example,dc=com",
+      "b": "ou=Users,dc=example,dc=com"
+    },
+    {
+      "id": "dn-relations-same-dn",
+      "fn": "dn_relations",
+      "a": "ou=Users,dc=example,dc=com",
+      "b": "ou=Users,dc=example,dc=com"
+    },
+    {
+      "id": "dn-builder-prepend-append",
+      "fn": "dn_builder",
+      "initial": "ou=Users,dc=example,dc=com",
+      "ops": [
+        { "op": "prepend", "attr": "cn", "value": "Doe, Jane" },
+        { "op": "append", "attr": "c", "value": "BE" }
+      ]
+    },
+    {
+      "id": "dn-builder-pop-shift-reverse",
+      "fn": "dn_builder",
+      "initial": "cn=Alice,ou=Eng,ou=Users,dc=example,dc=com",
+      "ops": [
+        { "op": "shift", "amount": 1 },
+        { "op": "pop", "amount": 1 },
+        { "op": "reverse" }
+      ]
+    }
+  ]
+}

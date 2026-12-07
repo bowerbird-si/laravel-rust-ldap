@@ -1,0 +1,192 @@
+{
+    "generated_by": {
+        "generator": "conformance/php/generate.php",
+        "php": "8.4.27",
+        "packages": {
+            "brick/math": "1.0.0",
+            "carbonphp/carbon-doctrine-types": "3.2.1",
+            "directorytree/ldaprecord": "v4.1.3",
+            "directorytree/ldaprecord-laravel": "v4.0.6",
+            "doctrine/inflector": "2.1.1",
+            "illuminate/collections": "v13.45.0",
+            "illuminate/conditionable": "v13.45.0",
+            "illuminate/contracts": "v13.45.0",
+            "illuminate/macroable": "v13.45.0",
+            "illuminate/reflection": "v13.45.0",
+            "illuminate/support": "v13.45.0",
+            "nesbot/carbon": "3.15.2",
+            "psr/clock": "1.0.0",
+            "psr/container": "2.0.2",
+            "psr/log": "3.0.2",
+            "psr/simple-cache": "3.0.0",
+            "ramsey/collection": "2.1.1",
+            "ramsey/uuid": "4.10.0",
+            "symfony/clock": "v8.2.0",
+            "symfony/polyfill-mbstring": "v1.44.1",
+            "symfony/polyfill-php84": "v1.43.0",
+            "symfony/polyfill-php85": "v1.44.0",
+            "symfony/polyfill-php86": "v1.44.1",
+            "symfony/polyfill-time": "v1.42.0",
+            "symfony/translation": "v8.2.0",
+            "symfony/translation-contracts": "v3.8.1",
+            "voku/portable-ascii": "2.1.1"
+        }
+    },
+    "group": "escaping",
+    "cases": [
+        {
+            "id": "escape-filter-plain",
+            "out": {
+                "escaped": "alice.smith-01_test"
+            }
+        },
+        {
+            "id": "escape-filter-empty",
+            "out": {
+                "escaped": ""
+            }
+        },
+        {
+            "id": "escape-filter-metachars",
+            "out": {
+                "escaped": "a\\2ab\\28c\\29d\\5ce"
+            }
+        },
+        {
+            "id": "escape-filter-injection",
+            "out": {
+                "escaped": "admin\\29\\28|\\28uid=\\2a"
+            }
+        },
+        {
+            "id": "escape-filter-nul",
+            "out": {
+                "escaped": "admin\\00bypass"
+            }
+        },
+        {
+            "id": "escape-filter-dn-chars-unmodified",
+            "out": {
+                "escaped": "cn=Doe, Jane+ou=A\"B<C>;D #1"
+            }
+        },
+        {
+            "id": "escape-filter-ignore-asterisk",
+            "out": {
+                "escaped": "admin*\\28test\\29\\5c"
+            }
+        },
+        {
+            "id": "escape-dn-plain",
+            "out": {
+                "escaped": "Jane Doe"
+            }
+        },
+        {
+            "id": "escape-dn-empty",
+            "out": {
+                "escaped": ""
+            }
+        },
+        {
+            "id": "escape-dn-metachars",
+            "out": {
+                "escaped": "a\\2cb\\2bc\\22d\\5ce\\3cf\\3eg\\3bh\\3di\\23j"
+            }
+        },
+        {
+            "id": "escape-dn-leading-space",
+            "out": {
+                "escaped": "\\20leading"
+            }
+        },
+        {
+            "id": "escape-dn-trailing-space",
+            "out": {
+                "escaped": "trailing\\20"
+            }
+        },
+        {
+            "id": "escape-dn-only-space",
+            "out": {
+                "escaped": "\\20"
+            }
+        },
+        {
+            "id": "escape-dn-leading-hash",
+            "out": {
+                "escaped": "\\23admins"
+            }
+        },
+        {
+            "id": "escape-dn-filter-chars-unmodified",
+            "out": {
+                "escaped": "user*(test)"
+            }
+        },
+        {
+            "id": "escape-dn-ignore-comma",
+            "out": {
+                "escaped": "Doe, Jane\\2bAdmin"
+            }
+        },
+        {
+            "id": "escape-dn-and-filter",
+            "out": {
+                "escaped": "\\20\\23a\\2cb\\2ac\\28d\\29\\5ce\\20"
+            }
+        },
+        {
+            "id": "escape-all-ascii",
+            "out": {
+                "escaped": "\\61\\62\\63\\64\\65\\66\\67\\68\\69\\6a\\6b\\6c\\6d\\6e\\6f\\70\\71\\72\\73\\74\\75\\76\\77\\78\\79\\7a"
+            }
+        },
+        {
+            "id": "escape-all-utf8",
+            "out": {
+                "escaped": "\\4d\\c3\\bc\\6c\\6c\\65\\72"
+            }
+        },
+        {
+            "id": "escape-all-nul-and-controls",
+            "out": {
+                "escaped": "\\00\\01\\0a\\0d\\1f\\7f"
+            }
+        },
+        {
+            "id": "escape-all-ignore",
+            "out": {
+                "escaped": "a\\62"
+            }
+        },
+        {
+            "id": "unescape-hex-ascii",
+            "out": {
+                "unescaped_hex": "61646d696e29287c287569643d2a",
+                "unescaped_utf8": "admin)(|(uid=*"
+            }
+        },
+        {
+            "id": "unescape-hex-utf8",
+            "out": {
+                "unescaped_hex": "4dc3bc6c6c6572",
+                "unescaped_utf8": "Müller"
+            }
+        },
+        {
+            "id": "unescape-hex-mixed-case",
+            "out": {
+                "unescaped_hex": "446f652c204a616e65",
+                "unescaped_utf8": "Doe, Jane"
+            }
+        },
+        {
+            "id": "unescape-plain",
+            "out": {
+                "unescaped_hex": "706c61696e2d76616c7565",
+                "unescaped_utf8": "plain-value"
+            }
+        }
+    ]
+}

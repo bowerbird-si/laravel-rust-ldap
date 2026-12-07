@@ -5,7 +5,7 @@ schema = 1
 [upstream]
 package = "directorytree/ldaprecord-laravel"
 version = "4.0.6"
-commit = "edd39506707e0e6a82a9273e187b33cb5de3e91a"     # the full commit SHA of that release
+commit = "edd39506707e0e6a82a9273e187b33cb5de3e91a"
 license = "MIT"
 url = "https://github.com/DirectoryTree/LdapRecord-Laravel"
 
@@ -15,27 +15,211 @@ image = "dunglas/frankenphp:1.13.1-php8.4-bookworm@sha256:433c1d21d37e256069cd65
 php = "8.4"
 
 [environment.packages]
+"directorytree/ldaprecord" = "v4.1.3"
 "directorytree/ldaprecord-laravel" = "v4.0.6"
 
 [regenerate]
-setup = "install-php-extensions @composer >/dev/null"
+setup = "install-php-extensions @composer ldap >/dev/null"
 command = "conformance/generate.sh"
 outputs = ["conformance/fixtures"]
 
 [fixtures]
-count = 0
+count = 79
 source = "self"
 
 [parity]
-level = "partial"
+level = "full"
 verified = 2026-12-07
 
-# One row per upstream ability, all `planned` at first. Mark at least one row core = true.
-# A covered ability names specific tests or cases, for example:
-# tests = ["tests/limit.rs::multibyte_ellipsis", "conformance/cases/str.json#limit-multibyte"]
-# See the php-parity skill.
 [[ability]]
-id = "example"
-upstream = "Replace with the first ability of directorytree/ldaprecord-laravel"
-status = "planned"
+id = "rfc4515-filter-escaping"
+upstream = "EscapesValues / EscapedValue::forFilter() / ldap_escape(..., LDAP_ESCAPE_FILTER)"
+status = "covered"
 core = true
+tests = [
+  "crates/core/tests/conformance.rs::conformance_escaping",
+  "conformance/cases/escaping.json#escape-filter-plain",
+  "conformance/cases/escaping.json#escape-filter-metachars",
+  "conformance/cases/escaping.json#escape-filter-injection",
+  "conformance/cases/escaping.json#escape-filter-nul",
+  "conformance/cases/escaping.json#escape-filter-ignore-asterisk",
+  "crates/core/tests/client_and_security.rs::utf8_and_filter_validation_edge_cases",
+]
+
+[[ability]]
+id = "rfc4514-dn-escaping"
+upstream = "EscapesValues / EscapedValue::forDn() / forDnAndFilter() / ldap_escape(..., LDAP_ESCAPE_DN)"
+status = "covered"
+core = true
+tests = [
+  "crates/core/tests/conformance.rs::conformance_escaping",
+  "conformance/cases/escaping.json#escape-dn-metachars",
+  "conformance/cases/escaping.json#escape-dn-leading-space",
+  "conformance/cases/escaping.json#escape-dn-trailing-space",
+  "conformance/cases/escaping.json#escape-dn-leading-hash",
+  "conformance/cases/escaping.json#escape-dn-ignore-comma",
+  "conformance/cases/escaping.json#escape-dn-and-filter",
+]
+
+[[ability]]
+id = "all-bytes-escaping-and-unescape"
+upstream = "EscapedValue::get() (flags = 0) and EscapedValue::unescape()"
+status = "covered"
+core = true
+tests = [
+  "crates/core/tests/conformance.rs::conformance_escaping",
+  "conformance/cases/escaping.json#escape-all-ascii",
+  "conformance/cases/escaping.json#escape-all-utf8",
+  "conformance/cases/escaping.json#escape-all-nul-and-controls",
+  "conformance/cases/escaping.json#escape-all-ignore",
+  "conformance/cases/escaping.json#unescape-hex-ascii",
+  "conformance/cases/escaping.json#unescape-hex-utf8",
+]
+
+[[ability]]
+id = "distinguished-name-parsing"
+upstream = "DistinguishedName (components, attributes, values, name, head, relative, parent, assoc, isValid, isEmpty)"
+status = "covered"
+core = true
+tests = [
+  "crates/core/tests/conformance.rs::conformance_dn",
+  "conformance/cases/dn.json#dn-standard-user",
+  "conformance/cases/dn.json#dn-escaped-comma",
+  "conformance/cases/dn.json#dn-hex-escaped-comma",
+  "conformance/cases/dn.json#dn-escaped-specials",
+  "conformance/cases/dn.json#dn-hex-escaped-utf8",
+  "conformance/cases/dn.json#dn-assoc-casing",
+  "conformance/cases/dn.json#dn-empty",
+  "conformance/cases/dn.json#dn-invalid",
+]
+
+[[ability]]
+id = "distinguished-name-relations-and-builder"
+upstream = "DistinguishedName (isChildOf, isParentOf, isDescendantOf, isAncestorOf, isSiblingOf) and DistinguishedNameBuilder"
+status = "covered"
+core = true
+tests = [
+  "crates/core/tests/conformance.rs::conformance_dn",
+  "conformance/cases/dn.json#dn-relations-child-parent",
+  "conformance/cases/dn.json#dn-relations-grandchild",
+  "conformance/cases/dn.json#dn-relations-case-insensitive",
+  "conformance/cases/dn.json#dn-relations-siblings",
+  "conformance/cases/dn.json#dn-relations-unrelated",
+  "conformance/cases/dn.json#dn-builder-prepend-append",
+  "conformance/cases/dn.json#dn-builder-pop-shift-reverse",
+]
+
+[[ability]]
+id = "query-builder-compilation"
+upstream = "Query\\Builder (where, orWhere, whereEquals, whereNotEquals, whereContains, whereStartsWith, whereEndsWith, whereHas, whereNotHas, whereIn, whereBetween, whereAnr, andFilter, orFilter, notFilter, rawFilter)"
+status = "diverged"
+core = true
+reason = "`QueryBuilder::compile_hex()` matches PHP `Query\\Builder::getQuery()` byte-for-byte (verified against all 26 PHP query fixtures), while the default `QueryBuilder::compile()` uses minimal RFC 4515 escaping instead of hex-encoding plain ASCII bytes so filters remain readable in diagnostics."
+tests = [
+  "crates/core/tests/conformance.rs::conformance_query",
+  "conformance/cases/query.json#query-empty-default",
+  "conformance/cases/query.json#query-where-equals",
+  "conformance/cases/query.json#query-where-equals-injection",
+  "conformance/cases/query.json#query-where-in",
+  "conformance/cases/query.json#query-where-in-empty",
+  "conformance/cases/query.json#query-nested-and-or",
+  "conformance/cases/query.json#query-nested-or-and",
+  "conformance/cases/query.json#query-not-group",
+  "conformance/cases/query.json#query-raw-filter",
+  "conformance/cases/query.json#query-nul-and-utf8",
+]
+
+[[ability]]
+id = "active-directory-guid-and-entry-attributes"
+upstream = "Models\\Attributes\\Guid (binary/string/hex/encoded-hex conversion) and Entry case-insensitive / binary attributes"
+status = "covered"
+core = true
+tests = [
+  "crates/core/tests/conformance.rs::conformance_guid_and_bookstack",
+  "conformance/cases/guid_and_bookstack.json#guid-binary-to-string-ad",
+  "conformance/cases/guid_and_bookstack.json#guid-string-to-binary-roundtrip",
+  "conformance/cases/guid_and_bookstack.json#guid-string-invalid-short",
+  "crates/core/tests/client_and_security.rs::entry_binary_attributes_and_bookstack_bin_prefix",
+]
+
+[[ability]]
+id = "user-filter-templates-and-group-extraction"
+upstream = "BookStack LdapService::buildFilter (${user}/{user}) and group DN CN extraction / recursive memberOf & reverse group search"
+status = "covered"
+core = true
+tests = [
+  "crates/core/tests/conformance.rs::conformance_guid_and_bookstack",
+  "conformance/cases/guid_and_bookstack.json#bookstack-user-filter-dollar-injection",
+  "conformance/cases/guid_and_bookstack.json#bookstack-user-filter-braces-backslash",
+  "conformance/cases/guid_and_bookstack.json#bookstack-group-names-extract",
+  "crates/core/tests/client_and_security.rs::member_of_recursive_groups_handles_cycles_and_extracts_names",
+  "crates/core/tests/client_and_security.rs::reverse_search_groups_by_member_dn_and_uid",
+]
+
+[[ability]]
+id = "authentication-and-empty-password-guard"
+upstream = "Auth\\Guard::attempt() / LdapUserAuthenticator::attempt() with UsernameRequiredException and PasswordRequiredException"
+status = "diverged"
+core = true
+reason = "In addition to rejecting empty usernames and passwords per RFC 4513 §5.1.2 before touching the transport, Rust also rejects NUL bytes in usernames/DNs/passwords and fails closed with `LdapError::AmbiguousUser` when a user filter matches more than one entry."
+tests = [
+  "crates/core/tests/client_and_security.rs::empty_password_and_nul_bind_guard_rejects_before_transport",
+  "crates/core/tests/client_and_security.rs::authenticate_user_succeeds_and_rebinds_service_account",
+  "crates/core/tests/client_and_security.rs::authenticate_user_wrong_password_returns_none_and_rebinds",
+  "crates/core/tests/client_and_security.rs::ambiguous_user_lookup_fails_closed",
+  "crates/core/tests/client_and_security.rs::filter_injection_attempt_is_escaped_on_wire",
+  "crates/laravel-rust-ldap/tests/adapter.rs::ldap_authenticator_bookstack_mapping_groups_and_thumbnail",
+]
+
+[[ability]]
+id = "connection-config-tls-and-referrals"
+upstream = "Configuration\\DomainConfiguration and config/ldap.php"
+status = "diverged"
+core = true
+reason = "Defaults to `TlsMode::StartTls` (instead of plaintext `ldap://`), uses pure-Rust `ldap3` + `rustls` (`ring`) with strict certificate verification on by default and no C `libldap` or OpenSSL dependency, and never follows referrals automatically."
+tests = [
+  "crates/core/tests/client_and_security.rs::config_security_defaults_validation_and_secret_redaction",
+  "crates/laravel-rust-ldap/tests/adapter.rs::ldap_config_reads_ldaprecord_env_vars_and_redacts_password",
+  "crates/laravel-rust-ldap/tests/adapter.rs::ldap_config_supports_bookstack_env_aliases_and_ldaps",
+]
+
+[[ability]]
+id = "laravel-service-provider-and-manager"
+upstream = "LdapServiceProvider, LdapAuthServiceProvider, and Container multi-connection registry"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-ldap/tests/adapter.rs::ldap_manager_manages_default_and_named_connections",
+  "crates/laravel-rust-ldap/tests/adapter.rs::ldap_authenticator_bookstack_mapping_groups_and_thumbnail",
+]
+
+[[ability]]
+id = "offline-testing-fake"
+upstream = "Testing\\DirectoryEmulator"
+status = "covered"
+core = false
+tests = [
+  "crates/core/tests/client_and_security.rs::explicit_anonymous_bind_and_unbind",
+  "crates/core/tests/client_and_security.rs::authenticate_user_succeeds_and_rebinds_service_account",
+]
+
+[[ability]]
+id = "eloquent-sync-and-artisan-commands"
+upstream = "Import\\UserSynchronizer, EloquentHydrator, and Artisan CLI commands (ldap:import, ldap:test, ldap:browse)"
+status = "diverged"
+core = false
+reason = "Omitted from the core adapter so `laravel-rust-ldap` stays decoupled from application database schemas; callers map `LdapAuthResult` into their own user repository."
+
+[[ability]]
+id = "windows-sso-and-sasl-binds"
+upstream = "Middleware\\WindowsAuthenticate and SASL bind options"
+status = "diverged"
+core = false
+reason = "IIS/Apache `REMOTE_USER` SSO middleware and Kerberos/NTLM SASL binds are not included in 0.1.0 to keep the transport pure-Rust without C GSSAPI/SSPI dependencies."
+
+[[ability]]
+id = "directory-write-orm-and-password-changes"
+upstream = "Model::create(), save(), delete(), and allow_insecure_password_changes"
+status = "diverged"
+core = false
+reason = "0.1.0 is read-and-authenticate only; directory mutation ORM methods and plaintext password modifications are intentionally excluded."

@@ -4,6 +4,8 @@ Rust port of [`directorytree/ldaprecord-laravel`](https://github.com/DirectoryTr
 
 | If you want to… | Read |
 | --- | --- |
-| Install the package and use it for the first time | [Getting started](getting-started.md) |
-| Find the Rust equivalent of a PHP call | [Migrating from PHP](migrating-from-php.md) |
+| Install the package and run your first LDAP authentication flow | [Getting started](getting-started.md) |
+| Map `directorytree/ldaprecord-laravel` and BookStack LDAP calls to Rust | [Migrating from PHP](migrating-from-php.md) |
+| Review TLS defaults, empty-password guards, and trust boundaries | [Security](security.md) |
+
 Community package, not affiliated with Laravel.

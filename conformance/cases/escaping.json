@@ -1,0 +1,153 @@
+{
+  "cases": [
+    {
+      "id": "escape-filter-plain",
+      "fn": "escape",
+      "mode": "filter",
+      "value": "alice.smith-01_test"
+    },
+    {
+      "id": "escape-filter-empty",
+      "fn": "escape",
+      "mode": "filter",
+      "value": ""
+    },
+    {
+      "id": "escape-filter-metachars",
+      "fn": "escape",
+      "mode": "filter",
+      "value": "a*b(c)d\\e"
+    },
+    {
+      "id": "escape-filter-injection",
+      "fn": "escape",
+      "mode": "filter",
+      "value": "admin)(|(uid=*"
+    },
+    {
+      "id": "escape-filter-nul",
+      "fn": "escape",
+      "mode": "filter",
+      "value_hex": "61646d696e00627970617373"
+    },
+    {
+      "id": "escape-filter-dn-chars-unmodified",
+      "fn": "escape",
+      "mode": "filter",
+      "value": "cn=Doe, Jane+ou=A\"B<C>;D #1"
+    },
+    {
+      "id": "escape-filter-ignore-asterisk",
+      "fn": "escape",
+      "mode": "filter",
+      "value": "admin*(test)\\",
+      "ignore": "*"
+    },
+    {
+      "id": "escape-dn-plain",
+      "fn": "escape",
+      "mode": "dn",
+      "value": "Jane Doe"
+    },
+    {
+      "id": "escape-dn-empty",
+      "fn": "escape",
+      "mode": "dn",
+      "value": ""
+    },
+    {
+      "id": "escape-dn-metachars",
+      "fn": "escape",
+      "mode": "dn",
+      "value": "a,b+c\"d\\e<f>g;h=i#j"
+    },
+    {
+      "id": "escape-dn-leading-space",
+      "fn": "escape",
+      "mode": "dn",
+      "value": " leading"
+    },
+    {
+      "id": "escape-dn-trailing-space",
+      "fn": "escape",
+      "mode": "dn",
+      "value": "trailing "
+    },
+    {
+      "id": "escape-dn-only-space",
+      "fn": "escape",
+      "mode": "dn",
+      "value": " "
+    },
+    {
+      "id": "escape-dn-leading-hash",
+      "fn": "escape",
+      "mode": "dn",
+      "value": "#admins"
+    },
+    {
+      "id": "escape-dn-filter-chars-unmodified",
+      "fn": "escape",
+      "mode": "dn",
+      "value": "user*(test)"
+    },
+    {
+      "id": "escape-dn-ignore-comma",
+      "fn": "escape",
+      "mode": "dn",
+      "value": "Doe, Jane+Admin",
+      "ignore": ","
+    },
+    {
+      "id": "escape-dn-and-filter",
+      "fn": "escape",
+      "mode": "dn_and_filter",
+      "value": " #a,b*c(d)\\e "
+    },
+    {
+      "id": "escape-all-ascii",
+      "fn": "escape",
+      "mode": "all",
+      "value": "abcdefghijklmnopqrstuvwxyz"
+    },
+    {
+      "id": "escape-all-utf8",
+      "fn": "escape",
+      "mode": "all",
+      "value": "Müller"
+    },
+    {
+      "id": "escape-all-nul-and-controls",
+      "fn": "escape",
+      "mode": "all",
+      "value_hex": "00010a0d1f7f"
+    },
+    {
+      "id": "escape-all-ignore",
+      "fn": "escape",
+      "mode": "all",
+      "value": "ab",
+      "ignore": "a"
+    },
+    {
+      "id": "unescape-hex-ascii",
+      "fn": "unescape",
+      "value": "admin\\29\\28|\\28uid=\\2a"
+    },
+    {
+      "id": "unescape-hex-utf8",
+      "fn": "unescape",
+      "value": "M\\c3\\bcller"
+    },
+    {
+      "id": "unescape-hex-mixed-case",
+      "fn": "unescape",
+      "value": "Doe\\2C\\20Jane"
+    },
+    {
+      "id": "unescape-plain",
+      "fn": "unescape",
+      "value": "plain-value"
+    }
+  ]
+}

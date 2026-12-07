@@ -1,0 +1,220 @@
+{
+    "generated_by": {
+        "generator": "conformance/php/generate.php",
+        "php": "8.4.27",
+        "packages": {
+            "brick/math": "1.0.0",
+            "carbonphp/carbon-doctrine-types": "3.2.1",
+            "directorytree/ldaprecord": "v4.1.3",
+            "directorytree/ldaprecord-laravel": "v4.0.6",
+            "doctrine/inflector": "2.1.1",
+            "illuminate/collections": "v13.45.0",
+            "illuminate/conditionable": "v13.45.0",
+            "illuminate/contracts": "v13.45.0",
+            "illuminate/macroable": "v13.45.0",
+            "illuminate/reflection": "v13.45.0",
+            "illuminate/support": "v13.45.0",
+            "nesbot/carbon": "3.15.2",
+            "psr/clock": "1.0.0",
+            "psr/container": "2.0.2",
+            "psr/log": "3.0.2",
+            "psr/simple-cache": "3.0.0",
+            "ramsey/collection": "2.1.1",
+            "ramsey/uuid": "4.10.0",
+            "symfony/clock": "v8.2.0",
+            "symfony/polyfill-mbstring": "v1.44.1",
+            "symfony/polyfill-php84": "v1.43.0",
+            "symfony/polyfill-php85": "v1.44.0",
+            "symfony/polyfill-php86": "v1.44.1",
+            "symfony/polyfill-time": "v1.42.0",
+            "symfony/translation": "v8.2.0",
+            "symfony/translation-contracts": "v3.8.1",
+            "voku/portable-ascii": "2.1.1"
+        }
+    },
+    "group": "query",
+    "cases": [
+        {
+            "id": "query-empty-default",
+            "out": {
+                "filter": "(objectclass=*)",
+                "unescaped": "(objectclass=*)"
+            }
+        },
+        {
+            "id": "query-where-equals",
+            "out": {
+                "filter": "(cn=\\4a\\6f\\68\\6e\\20\\44\\6f\\65)",
+                "unescaped": "(cn=John Doe)"
+            }
+        },
+        {
+            "id": "query-where-equals-injection",
+            "out": {
+                "filter": "(uid=\\61\\64\\6d\\69\\6e\\29\\28\\7c\\28\\75\\69\\64\\3d\\2a)",
+                "unescaped": "(uid=admin)(|(uid=*)"
+            }
+        },
+        {
+            "id": "query-where-not-equals",
+            "out": {
+                "filter": "(!(cn=\\47\\75\\65\\73\\74))",
+                "unescaped": "(!(cn=Guest))"
+            }
+        },
+        {
+            "id": "query-where-approx",
+            "out": {
+                "filter": "(sn~=\\53\\6d\\69\\74\\68)",
+                "unescaped": "(sn~=Smith)"
+            }
+        },
+        {
+            "id": "query-where-gte-lte",
+            "out": {
+                "filter": "(&(uidNumber>=\\31\\30\\30\\30)(uidNumber<=\\32\\30\\30\\30))",
+                "unescaped": "(&(uidNumber>=1000)(uidNumber<=2000))"
+            }
+        },
+        {
+            "id": "query-where-between",
+            "out": {
+                "filter": "(&(uidNumber>=\\31\\30\\30)(uidNumber<=\\35\\30\\30))",
+                "unescaped": "(&(uidNumber>=100)(uidNumber<=500))"
+            }
+        },
+        {
+            "id": "query-where-has",
+            "out": {
+                "filter": "(mail=*)",
+                "unescaped": "(mail=*)"
+            }
+        },
+        {
+            "id": "query-where-not-has",
+            "out": {
+                "filter": "(!(mail=*))",
+                "unescaped": "(!(mail=*))"
+            }
+        },
+        {
+            "id": "query-where-contains",
+            "out": {
+                "filter": "(cn=*\\61\\64\\6d\\69\\6e*)",
+                "unescaped": "(cn=*admin*)"
+            }
+        },
+        {
+            "id": "query-where-not-contains",
+            "out": {
+                "filter": "(!(cn=*\\67\\75\\65\\73\\74*))",
+                "unescaped": "(!(cn=*guest*))"
+            }
+        },
+        {
+            "id": "query-where-starts-with",
+            "out": {
+                "filter": "(sn=\\4d\\63*)",
+                "unescaped": "(sn=Mc*)"
+            }
+        },
+        {
+            "id": "query-where-not-starts-with",
+            "out": {
+                "filter": "(!(sn=\\54\\65\\73\\74*))",
+                "unescaped": "(!(sn=Test*))"
+            }
+        },
+        {
+            "id": "query-where-ends-with",
+            "out": {
+                "filter": "(mail=*\\40\\65\\78\\61\\6d\\70\\6c\\65\\2e\\63\\6f\\6d)",
+                "unescaped": "(mail=*@example.com)"
+            }
+        },
+        {
+            "id": "query-where-not-ends-with",
+            "out": {
+                "filter": "(!(mail=*\\40\\62\\6c\\6f\\63\\6b\\65\\64\\2e\\74\\65\\73\\74))",
+                "unescaped": "(!(mail=*@blocked.test))"
+            }
+        },
+        {
+            "id": "query-where-in",
+            "out": {
+                "filter": "(|(uid=\\61\\6c\\69\\63\\65)(uid=\\62\\6f\\62)(uid=\\63\\61\\72\\6f\\6c))",
+                "unescaped": "(|(uid=alice)(uid=bob)(uid=carol))"
+            }
+        },
+        {
+            "id": "query-where-in-single",
+            "out": {
+                "filter": "(uid=\\61\\6c\\69\\63\\65)",
+                "unescaped": "(uid=alice)"
+            }
+        },
+        {
+            "id": "query-where-in-empty",
+            "out": {
+                "filter": "(|)",
+                "unescaped": "(|)"
+            }
+        },
+        {
+            "id": "query-and-flattened",
+            "out": {
+                "filter": "(&(objectclass=\\70\\65\\72\\73\\6f\\6e)(uid=\\61\\6c\\69\\63\\65)(mail=*\\40\\65\\78\\61\\6d\\70\\6c\\65\\2e\\63\\6f\\6d))",
+                "unescaped": "(&(objectclass=person)(uid=alice)(mail=*@example.com))"
+            }
+        },
+        {
+            "id": "query-or-flattened",
+            "out": {
+                "filter": "(|(uid=\\61\\6c\\69\\63\\65)(mail=\\61\\6c\\69\\63\\65\\40\\65\\78\\61\\6d\\70\\6c\\65\\2e\\63\\6f\\6d)(cn=\\41\\6c\\69\\63\\65))",
+                "unescaped": "(|(uid=alice)(mail=alice@example.com)(cn=Alice))"
+            }
+        },
+        {
+            "id": "query-nested-and-or",
+            "out": {
+                "filter": "(&(objectclass=\\70\\65\\72\\73\\6f\\6e)(|(uid=\\61\\6c\\69\\63\\65)(mail=\\61\\6c\\69\\63\\65\\40\\65\\78\\61\\6d\\70\\6c\\65\\2e\\63\\6f\\6d)))",
+                "unescaped": "(&(objectclass=person)(|(uid=alice)(mail=alice@example.com)))"
+            }
+        },
+        {
+            "id": "query-nested-or-and",
+            "out": {
+                "filter": "(|(&(givenName=\\41\\6c\\69\\63\\65)(sn=\\53\\6d\\69\\74\\68))(&(givenName=\\42\\6f\\62)(sn=\\4a\\6f\\6e\\65\\73)))",
+                "unescaped": "(|(&(givenName=Alice)(sn=Smith))(&(givenName=Bob)(sn=Jones)))"
+            }
+        },
+        {
+            "id": "query-not-group",
+            "out": {
+                "filter": "(!(&(objectclass=\\70\\65\\72\\73\\6f\\6e)(disabled=\\74\\72\\75\\65)))",
+                "unescaped": "(!(&(objectclass=person)(disabled=true)))"
+            }
+        },
+        {
+            "id": "query-raw-filter",
+            "out": {
+                "filter": "(&(objectclass=\\75\\73\\65\\72)(memberOf:1.2.840.113556.1.4.1941:=cn=Admins,dc=example,dc=com))",
+                "unescaped": "(&(objectclass=user)(memberOf:1.2.840.113556.1.4.1941:=cn=Admins,dc=example,dc=com))"
+            }
+        },
+        {
+            "id": "query-where-anr",
+            "out": {
+                "filter": "(anr=\\4a\\6f\\68\\6e\\20\\44\\6f\\65)",
+                "unescaped": "(anr=John Doe)"
+            }
+        },
+        {
+            "id": "query-nul-and-utf8",
+            "out": {
+                "filter": "(cn=\\4d\\c3\\bc\\6c\\6c\\65\\72\\00\\74\\65\\73\\74)",
+                "unescaped": "(cn=Müller\u0000test)"
+            }
+        }
+    ]
+}
