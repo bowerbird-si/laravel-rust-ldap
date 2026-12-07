@@ -4,6 +4,7 @@
 //! `entryUUID`, `thumbnailPhoto`, and `jpegPhoto`.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -12,13 +13,24 @@ use crate::error::Result;
 use crate::guid::{Guid, bytes_to_lower_hex, format_big_endian_uuid};
 
 /// A single LDAP attribute value, stored either as UTF-8 text or raw bytes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// `Debug` shows the variant and the length only, never the value.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum AttributeValue {
     /// A valid UTF-8 attribute value.
     Text(String),
     /// A raw binary attribute value (for example `objectGUID` or `jpegPhoto`).
     Binary(Vec<u8>),
+}
+
+impl fmt::Debug for AttributeValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text(s) => write!(f, "Text(<{} bytes>)", s.len()),
+            Self::Binary(b) => write!(f, "Binary(<{} bytes>)", b.len()),
+        }
+    }
 }
 
 impl AttributeValue {
@@ -75,12 +87,31 @@ impl From<Vec<u8>> for AttributeValue {
 /// assert_eq!(entry.get_first("CN"), Some("Jane Doe"));
 /// assert_eq!(entry.get_first("mail"), Some("jane@example.com"));
 /// assert_eq!(entry.get_binary_first("thumbnailphoto"), Some(&[0xff, 0xd8, 0xff][..]));
+///
+/// // Debug output names the attributes and counts their values; it never shows the DN or values.
+/// let debug = format!("{entry:?}");
+/// assert!(debug.contains("\"mail\": 1"));
+/// assert!(!debug.contains("jane@example.com") && !debug.contains("Jane Doe"));
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LdapEntry {
     dn: String,
     /// Lowercased attribute name -> ordered list of values.
     attributes: BTreeMap<String, Vec<AttributeValue>>,
+}
+
+impl fmt::Debug for LdapEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let counts: BTreeMap<&str, usize> = self
+            .attributes
+            .iter()
+            .map(|(name, values)| (name.as_str(), values.len()))
+            .collect();
+        f.debug_struct("LdapEntry")
+            .field("dn", &"[REDACTED]")
+            .field("attributes", &counts)
+            .finish()
+    }
 }
 
 impl LdapEntry {

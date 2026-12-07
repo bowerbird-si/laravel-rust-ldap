@@ -14,9 +14,11 @@ use crate::entry::LdapEntry;
 use crate::error::{LdapError, Result};
 use crate::escape::{render_user_filter, validate_filter_syntax};
 use crate::filter::{QueryBuilder, SearchScope};
-use crate::transport::{Ldap3Transport, LdapTransport, SearchRequest};
+use crate::transport::{
+    Ldap3Transport, LdapTransport, SearchRequest, SearchResponse, SessionState, validate_bind_inputs,
+};
 
-use tokio::sync::Mutex;
+use tokio::sync::MutexGuard;
 
 /// Strategy used by [`LdapClient::user_groups`] to resolve a user's LDAP groups.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,16 +118,23 @@ pub struct ResolvedGroups {
 ///
 /// # Bind state
 ///
-/// An LDAP connection has one bind identity at a time. Clones of a client share one transport and
-/// one session lock: each method holds the lock for its whole operation, so the user bind inside
-/// [`Self::authenticate_user`] and the service-account rebind that follows it never interleave
-/// with another task's search. [`Self::bind_user`] on its own leaves the connection bound as that
-/// user until the next bind; use a separate client for work that must run as an end user.
+/// An LDAP connection has one bind identity at a time. Every client on one transport (clones,
+/// and clients built with [`Self::with_transport`] on the same `Arc`) shares the transport's
+/// session lock ([`crate::TransportSession`]): each method holds it for its whole operation, so
+/// the user bind inside [`Self::authenticate_user`] and the service-account rebind that follows
+/// it never interleave with another task's search.
+///
+/// Authentication is cancellation-safe: before the user bind the session is marked as possibly
+/// bound to the end user, and the mark is cleared only after the service account is bound again.
+/// If the future is dropped in between, the next operation on any client closes the connection
+/// first, so nothing runs under the end user's bind.
+///
+/// [`Self::bind_user`] on its own leaves the connection bound as that user until the next bind;
+/// use a separate transport for work that must run as an end user.
 #[derive(Clone)]
 pub struct LdapClient {
     config: LdapConnectionConfig,
     transport: Arc<dyn LdapTransport>,
-    session: Arc<Mutex<()>>,
 }
 
 impl fmt::Debug for LdapClient {
@@ -143,18 +152,13 @@ impl LdapClient {
         Ok(Self {
             config,
             transport: Arc::new(transport),
-            session: Arc::new(Mutex::new(())),
         })
     }
 
     /// Creates an [`LdapClient`] with a custom [`LdapTransport`] (for example [`crate::MockTransport`]).
     pub fn with_transport(config: LdapConnectionConfig, transport: Arc<dyn LdapTransport>) -> Result<Self> {
         config.validate()?;
-        Ok(Self {
-            config,
-            transport,
-            session: Arc::new(Mutex::new(())),
-        })
+        Ok(Self { config, transport })
     }
 
     /// Returns the client's connection configuration.
@@ -171,7 +175,7 @@ impl LdapClient {
     ///
     /// PHP equivalent: `Guard::bindAsConfiguredUser` / `BookStack\Access\LdapService::bindSystemUser`.
     pub async fn bind_service(&self) -> Result<()> {
-        let _session = self.session.lock().await;
+        let _session = self.session().await?;
         self.bind_service_locked().await
     }
 
@@ -180,7 +184,7 @@ impl LdapClient {
     /// Use this only for unauthenticated directory searches; never use it to verify user
     /// credentials.
     pub async fn bind_anonymous(&self) -> Result<()> {
-        let _session = self.session.lock().await;
+        let _session = self.session().await?;
         self.transport.bind_anonymous().await
     }
 
@@ -194,8 +198,8 @@ impl LdapClient {
     ///
     /// PHP equivalent: `Guard::attempt`.
     pub async fn bind_user(&self, user_dn: &str, password: &str) -> Result<()> {
-        validate_non_empty_bind_inputs(user_dn, password)?;
-        let _session = self.session.lock().await;
+        validate_bind_inputs(user_dn, password)?;
+        let _session = self.session().await?;
         self.transport.bind(user_dn, password).await
     }
 
@@ -205,25 +209,34 @@ impl LdapClient {
     /// [`LdapConnectionConfig::default_size_limit`].
     ///
     /// PHP equivalent: `Builder::get`.
+    ///
+    /// When the server stops at the size limit (code `4`, `sizeLimitExceeded`), the entries it
+    /// returned are kept, like PHP's partial results. Use [`Self::search_response`] to tell.
     pub async fn search(&self, query: &QueryBuilder) -> Result<Vec<LdapEntry>> {
+        Ok(self.search_response(query).await?.entries)
+    }
+
+    /// Like [`Self::search`], and also says whether the search stopped at the size limit.
+    pub async fn search_response(&self, query: &QueryBuilder) -> Result<SearchResponse> {
         let request = self.build_search_request(query)?;
-        let _session = self.session.lock().await;
+        let _session = self.session().await?;
         self.search_raw_locked(&request).await
     }
 
     /// Executes a pre-built [`SearchRequest`] after validating filter syntax.
     ///
     /// A request without `size_limit` is sent with [`LdapConnectionConfig::default_size_limit`].
+    /// Partial results are kept, as in [`Self::search`].
     pub async fn search_raw(&self, request: &SearchRequest) -> Result<Vec<LdapEntry>> {
-        let _session = self.session.lock().await;
-        self.search_raw_locked(request).await
+        let _session = self.session().await?;
+        Ok(self.search_raw_locked(request).await?.entries)
     }
 
     /// Reads a single directory entry by its exact Distinguished Name (Base-scope `(objectClass=*)`).
     ///
     /// PHP equivalent: `BookStack\Access\Ldap::read` / `Builder::find`.
     pub async fn read(&self, dn: &str, attributes: &[&str]) -> Result<Option<LdapEntry>> {
-        let _session = self.session.lock().await;
+        let _session = self.session().await?;
         self.read_locked(dn, attributes).await
     }
 
@@ -233,14 +246,17 @@ impl LdapClient {
     /// - Returns `Ok(Some(entry))` when exactly one entry matches.
     /// - Returns `Err(LdapError::AmbiguousUser { count })` when more than one entry matches
     ///   (fail closed).
+    /// - Returns `Err(LdapError::SearchFailed { code: Some(4), .. })` when the search did not
+    ///   complete (`sizeLimitExceeded`, for example under a server-side limit of 1): a single
+    ///   entry from an incomplete search is not a unique match.
     ///
     /// The search is always sent with a size limit of 2, whatever `query` sets, so a limit of 1
     /// cannot hide a second match.
     pub async fn find_user(&self, query: &QueryBuilder) -> Result<Option<LdapEntry>> {
         let request = self.build_search_request(&query.clone().limit(2))?;
-        let _session = self.session.lock().await;
-        let entries = self.search_raw_locked(&request).await?;
-        single_match(entries)
+        let _session = self.session().await?;
+        let response = self.search_raw_locked(&request).await?;
+        single_match(response)
     }
 
     /// Finds a single user entry using a `${user}` / `{user}` template filter (matching BookStack's
@@ -255,9 +271,9 @@ impl LdapClient {
         attributes: &[&str],
     ) -> Result<Option<LdapEntry>> {
         let request = self.user_filter_request(filter_template, username, attributes)?;
-        let _session = self.session.lock().await;
-        let entries = self.search_raw_locked(&request).await?;
-        single_match(entries)
+        let _session = self.session().await?;
+        let response = self.search_raw_locked(&request).await?;
+        single_match(response)
     }
 
     /// Authenticates a user using a `${user}` / `{user}` filter template:
@@ -265,13 +281,15 @@ impl LdapClient {
     /// 1. Rejects empty or NUL-containing `username` or `password` before any network call
     ///    (RFC 4513 section 5.1.2 guard).
     /// 2. Binds as the configured service account (`bind_service`).
-    /// 3. Searches for the user with single-match enforcement (`Err(AmbiguousUser)` on >1 matches).
+    /// 3. Searches for the user with single-match enforcement (`Err(AmbiguousUser)` on >1 matches,
+    ///    `Err(SearchFailed { code: Some(4), .. })` when the search did not complete).
     /// 4. Binds as the located user's DN with `password`.
     /// 5. Re-binds as the service account (`stayBound = false` semantics) so subsequent directory
     ///    operations do not run under the end user's privileges. If that rebind fails, the
     ///    connection is closed (so nothing runs as the end user) and the error is returned.
     ///
-    /// The whole flow holds the client's session lock.
+    /// The whole flow holds the transport's session lock, and is cancellation-safe (see
+    /// [`LdapClient`]).
     ///
     /// Returns `Ok(Some(entry))` when authentication succeeds, `Ok(None)` when the user is not
     /// found or credentials are invalid (`BindFailed`), and `Err(...)` on configuration,
@@ -283,16 +301,17 @@ impl LdapClient {
         password: &str,
         attributes: &[&str],
     ) -> Result<Option<LdapEntry>> {
-        validate_non_empty_bind_inputs(username, password)?;
+        validate_bind_inputs(username, password)?;
         let request = self.user_filter_request(filter_template, username, attributes)?;
 
-        let _session = self.session.lock().await;
+        let mut session = self.session().await?;
         self.bind_service_locked().await?;
         let Some(entry) = single_match(self.search_raw_locked(&request).await?)? else {
             return Ok(None);
         };
 
-        self.authenticate_entry_locked(entry, password).await
+        self.authenticate_entry_locked(&mut session, entry, password)
+            .await
     }
 
     /// Authenticates a user located by a [`QueryBuilder`] instead of a template filter.
@@ -308,13 +327,14 @@ impl LdapClient {
         }
         let request = self.build_search_request(&query.clone().limit(2))?;
 
-        let _session = self.session.lock().await;
+        let mut session = self.session().await?;
         self.bind_service_locked().await?;
         let Some(entry) = single_match(self.search_raw_locked(&request).await?)? else {
             return Ok(None);
         };
 
-        self.authenticate_entry_locked(entry, password).await
+        self.authenticate_entry_locked(&mut session, entry, password)
+            .await
     }
 
     /// Resolves the groups a user belongs to using either `memberOf` attribute traversal
@@ -360,7 +380,7 @@ impl LdapClient {
                 }
 
                 if *recursive {
-                    let _session = self.session.lock().await;
+                    let _session = self.session().await?;
                     while let Some((group_dn, depth)) = queue.pop_front() {
                         if depth >= *max_depth || discovered_dns.len() >= max_groups {
                             continue;
@@ -450,14 +470,26 @@ impl LdapClient {
 
     /// Cleanly closes the underlying LDAP connection.
     pub async fn unbind(&self) -> Result<()> {
-        let _session = self.session.lock().await;
+        let _session = self.session().await?;
         self.transport.unbind().await
+    }
+
+    /// Takes the transport's session lock. When an earlier authentication was dropped between
+    /// its user bind and the service rebind, closes the connection first (the next operation
+    /// opens a new, unbound one) so nothing runs under the end user's bind.
+    async fn session(&self) -> Result<MutexGuard<'_, SessionState>> {
+        let mut session = self.transport.session().lock().await;
+        if session.user_bound {
+            self.transport.unbind().await?;
+            session.user_bound = false;
+        }
+        Ok(session)
     }
 
     async fn bind_service_locked(&self) -> Result<()> {
         match (&self.config.bind_dn, &self.config.bind_password) {
             (Some(dn), Some(pwd)) => {
-                validate_non_empty_bind_inputs(dn, pwd.as_str())?;
+                validate_bind_inputs(dn, pwd.as_str())?;
                 self.transport.bind(dn, pwd.as_str()).await
             }
             (Some(_), None) => Err(LdapError::PasswordRequired),
@@ -466,7 +498,7 @@ impl LdapClient {
         }
     }
 
-    async fn search_raw_locked(&self, request: &SearchRequest) -> Result<Vec<LdapEntry>> {
+    async fn search_raw_locked(&self, request: &SearchRequest) -> Result<SearchResponse> {
         validate_filter_syntax(&request.filter)?;
         if request.base_dn.contains('\0') {
             return Err(LdapError::InvalidDn(
@@ -499,24 +531,36 @@ impl LdapClient {
             attributes: attrs,
             size_limit: Some(1),
         };
-        let mut entries = self.search_raw_locked(&req).await?;
-        Ok(entries.pop())
+        let mut response = self.search_raw_locked(&req).await?;
+        Ok(response.entries.pop())
     }
 
-    async fn authenticate_entry_locked(&self, entry: LdapEntry, password: &str) -> Result<Option<LdapEntry>> {
+    async fn authenticate_entry_locked(
+        &self,
+        session: &mut SessionState,
+        entry: LdapEntry,
+        password: &str,
+    ) -> Result<Option<LdapEntry>> {
         let user_dn = entry.dn().to_owned();
-        validate_non_empty_bind_inputs(&user_dn, password)?;
+        validate_bind_inputs(&user_dn, password)?;
+
+        // From here until the service rebind completes, the connection may be bound as the end
+        // user. If this future is dropped at any await below, the mark stays and the next
+        // operation closes the connection before using it.
+        session.user_bound = true;
         let bind_outcome = self.transport.bind(&user_dn, password).await;
 
         // Restore the service-account bind whatever the user bind did. If that fails, close the
         // connection so no later operation runs as the end user (or anonymously by accident).
         if let Err(rebind_err) = self.bind_service_locked().await {
             let _ = self.transport.unbind().await;
+            session.user_bound = false;
             return match bind_outcome {
                 Ok(()) | Err(LdapError::BindFailed { .. }) => Err(rebind_err),
                 Err(other) => Err(other),
             };
         }
+        session.user_bound = false;
 
         match bind_outcome {
             Ok(()) => Ok(Some(entry)),
@@ -570,11 +614,22 @@ impl LdapClient {
     }
 }
 
-fn single_match(mut entries: Vec<LdapEntry>) -> Result<Option<LdapEntry>> {
+/// Single-match rule for user lookups: none, exactly one from a completed search, or an error.
+/// An incomplete search (`sizeLimitExceeded`) never yields a unique match, since more entries may
+/// exist than the server returned.
+fn single_match(response: SearchResponse) -> Result<Option<LdapEntry>> {
+    let SearchResponse {
+        mut entries,
+        size_limit_exceeded,
+    } = response;
     match entries.len() {
+        count @ 2.. => Err(LdapError::AmbiguousUser { count }),
+        _ if size_limit_exceeded => Err(LdapError::SearchFailed {
+            code: Some(4),
+            message: "sizeLimitExceeded: the user lookup did not complete",
+        }),
         0 => Ok(None),
-        1 => Ok(entries.pop()),
-        count => Err(LdapError::AmbiguousUser { count }),
+        _ => Ok(entries.pop()),
     }
 }
 
@@ -623,14 +678,4 @@ pub fn extract_group_names(group_dns: &[String]) -> Vec<String> {
         }
     }
     names
-}
-
-fn validate_non_empty_bind_inputs(dn_or_user: &str, password: &str) -> Result<()> {
-    if dn_or_user.trim().is_empty() || dn_or_user.contains('\0') {
-        return Err(LdapError::UsernameRequired);
-    }
-    if password.is_empty() || password.contains('\0') {
-        return Err(LdapError::PasswordRequired);
-    }
-    Ok(())
 }

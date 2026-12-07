@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use laravel::config::{Env, Section};
 use laravel_rust_ldap_core::{
-    DEFAULT_LDAP_PORT, DEFAULT_LDAPS_PORT, GroupQueryOptions, LdapConnectionConfig, Result, TlsMode,
+    DEFAULT_LDAP_PORT, DEFAULT_LDAPS_PORT, GroupQueryOptions, LdapConnectionConfig, LdapError, Result,
+    TlsMode, redact_host,
 };
 use zeroize::Zeroizing;
 
@@ -45,6 +46,11 @@ use crate::auth::LdapUserMapping;
 /// | `sync_groups` | `LDAP_USER_TO_GROUPS` | `false` |
 ///
 /// `password` is always redacted in [`fmt::Debug`] output and zeroized on drop via [`Zeroizing`].
+/// Host entries are shown only when they are a plain host or `ldap(s)://host[:port]`; anything
+/// else (such as `ldap://user:password@host`) is shown as `[REDACTED]`.
+///
+/// A password without a username is a configuration error ([`LdapError::Configuration`] from
+/// [`LdapConfig::to_connection_config`]), never a silent anonymous bind.
 ///
 /// ```
 /// use laravel::config::Env;
@@ -134,7 +140,10 @@ impl fmt::Debug for LdapConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("LdapConfig")
             .field("default_connection", &self.default_connection)
-            .field("hosts", &self.hosts)
+            .field(
+                "hosts",
+                &self.hosts.iter().map(|h| redact_host(h)).collect::<Vec<_>>(),
+            )
             .field("port", &self.port)
             .field("base_dn", &self.base_dn)
             .field("username", &self.username)
@@ -202,14 +211,26 @@ impl LdapConfig {
         cfg.allow_invalid_certs_for_testing = self.allow_invalid_certs_for_testing;
         cfg.version = self.version;
 
-        if let Some(ref dn) = self.username {
-            let trimmed = dn.trim();
-            if !trimmed.is_empty() {
-                cfg.bind_dn = Some(trimmed.to_owned());
-                if !self.password.is_empty() {
-                    cfg.bind_password = Some(self.password.clone());
-                }
+        let username = self
+            .username
+            .as_deref()
+            .map(str::trim)
+            .filter(|dn| !dn.is_empty());
+        match (username, self.password.is_empty()) {
+            (Some(dn), false) => {
+                cfg.bind_dn = Some(dn.to_owned());
+                cfg.bind_password = Some(self.password.clone());
             }
+            // A DN without a password fails at bind time with `PasswordRequired`.
+            (Some(dn), true) => cfg.bind_dn = Some(dn.to_owned()),
+            (None, false) => {
+                return Err(LdapError::Configuration(
+                    "LDAP_PASSWORD is set but LDAP_USERNAME (or LDAP_DN) is empty; set both, or \
+                     neither for an anonymous bind"
+                        .to_owned(),
+                ));
+            }
+            (None, true) => {}
         }
 
         if let Some(ref ca) = self.tls_ca_cert {

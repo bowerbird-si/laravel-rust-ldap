@@ -8,7 +8,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::error::{LdapError, Result};
-use crate::escape::escape_dn_value;
+use crate::escape::{escape_dn_bytes, escape_dn_value};
 use crate::guid::hex_nibble;
 
 /// Characters PHP's `trim()` removes, used where LdapRecord trims (`DistinguishedName` and
@@ -23,22 +23,45 @@ fn is_dn_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r')
 }
 
+/// One attribute value assertion of an RDN, as a comparison key: the lowercased attribute type
+/// and the ASCII-lowercased unescaped value bytes. An AVA that does not parse as `type=value`
+/// has an empty type.
+type AvaKey = (String, Vec<u8>);
+
 /// A single Relative Distinguished Name component (`attribute=value`).
+///
+/// A multi-valued RDN such as `cn=Jane+sn=Doe` keeps PHP's view for [`Self::attribute`] and
+/// [`Self::value`] (`cn` and `Jane+sn=Doe`, as `ldap_explode_dn` gives), but compares by its
+/// attribute value assertions (`cn=Jane` and `sn=Doe`, in any order). So it never equals the
+/// single-valued `cn=Jane\+sn\=Doe`, whose value merely contains `+` and `=`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Rdn {
     attribute: String,
     /// Unescaped attribute value.
     value: String,
+    /// Sorted comparison keys of the RDN's attribute value assertions.
+    avas: Vec<AvaKey>,
 }
 
 impl Rdn {
-    /// Creates a new RDN from an attribute name and an unescaped value.
+    /// Creates a new single-valued RDN from an attribute name and an unescaped value.
     #[must_use]
     pub fn new(attribute: impl Into<String>, value: impl Into<String>) -> Self {
+        let attribute = attribute.into();
+        let value = value.into();
+        let avas = vec![ava_key(&attribute, value.as_bytes())];
         Self {
-            attribute: attribute.into(),
-            value: value.into(),
+            attribute,
+            value,
+            avas,
         }
+    }
+
+    /// Returns `true` when this RDN has more than one attribute value assertion
+    /// (`cn=Jane+sn=Doe`).
+    #[must_use]
+    pub fn is_multi_valued(&self) -> bool {
+        self.avas.len() > 1
     }
 
     /// Returns the attribute type (e.g. `cn`, `ou`, `dc`).
@@ -59,15 +82,36 @@ impl Rdn {
         format!("{}={}", self.attribute, escape_dn_value(&self.value))
     }
 
-    /// Returns a canonicalized `(lowercase_attr, lowercase_escaped_value)` pair for comparison.
+    /// Returns a canonical lowercase form for comparison: each attribute value assertion as
+    /// `attr=<escaped value>`, sorted, joined by an unescaped `+`. Escaped values never contain
+    /// a raw `+`, so a multi-valued RDN and a single value holding `+` never normalize alike.
     #[must_use]
     pub fn normalized(&self) -> String {
-        format!(
-            "{}={}",
-            self.attribute.to_ascii_lowercase(),
-            escape_dn_value(&self.value).to_ascii_lowercase()
-        )
+        self.avas
+            .iter()
+            .map(|(attr, value)| format!("{attr}={}", escape_dn_bytes(value, b"").to_ascii_lowercase()))
+            .collect::<Vec<_>>()
+            .join("+")
     }
+
+    /// Whether two RDNs are the same RDN: the same attribute value assertions, compared with
+    /// case-insensitive attribute types and ASCII case-insensitive values, in any order.
+    #[must_use]
+    pub fn same_rdn(&self, other: &Self) -> bool {
+        self.avas == other.avas
+    }
+}
+
+fn ava_key(attribute: &str, value: &[u8]) -> AvaKey {
+    (attribute.to_ascii_lowercase(), value.to_ascii_lowercase())
+}
+
+fn rdns_empty(rdns: &[Rdn]) -> bool {
+    rdns.is_empty() || rdns.iter().all(|r| r.value.trim_matches(PHP_TRIM).is_empty())
+}
+
+fn rdns_same(a: &[Rdn], b: &[Rdn]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_rdn(y))
 }
 
 impl fmt::Display for Rdn {
@@ -161,11 +205,7 @@ impl DistinguishedName {
     /// PHP equivalent: `DistinguishedName::isEmpty`.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.rdns.is_empty()
-            || self
-                .rdns
-                .iter()
-                .all(|r| r.value.trim_matches(PHP_TRIM).is_empty())
+        rdns_empty(&self.rdns)
     }
 
     /// Returns the parsed [`Rdn`] slice from most specific (leftmost) to root (rightmost).
@@ -278,7 +318,8 @@ impl DistinguishedName {
         self.parent().map(Self::new)
     }
 
-    /// Returns a canonicalized lowercase DN string for case-insensitive DN comparison.
+    /// Returns a canonicalized lowercase DN string for case-insensitive DN comparison (see
+    /// [`Rdn::normalized`]; multi-valued RDNs keep their structure).
     #[must_use]
     pub fn normalized(&self) -> String {
         self.rdns
@@ -289,10 +330,11 @@ impl DistinguishedName {
     }
 
     /// Returns `true` if `self` and `other` represent the same DN (case-insensitive attribute
-    /// types and values, normalized whitespace/escaping).
+    /// types and values, normalized whitespace/escaping), comparing RDN by RDN and each
+    /// multi-valued RDN by its attribute value assertions (see [`Rdn`]).
     #[must_use]
     pub fn eq_dn(&self, other: &Self) -> bool {
-        !self.is_empty() && !other.is_empty() && self.normalized() == other.normalized()
+        !self.is_empty() && !other.is_empty() && rdns_same(&self.rdns, &other.rdns)
     }
 
     /// Returns `true` if `self` is a direct child of `parent`.
@@ -300,10 +342,11 @@ impl DistinguishedName {
     /// PHP equivalent: `DistinguishedName::isChildOf`.
     #[must_use]
     pub fn is_child_of(&self, parent: &Self) -> bool {
-        let Some(my_parent) = self.parent_dn() else {
+        if self.rdns.len() <= 1 {
             return false;
-        };
-        my_parent.eq_dn(parent)
+        }
+        let mine = &self.rdns[1..];
+        !rdns_empty(mine) && !parent.is_empty() && rdns_same(mine, &parent.rdns)
     }
 
     /// Returns `true` if `self` is the direct parent of `child`.
@@ -323,10 +366,7 @@ impl DistinguishedName {
             return false;
         }
         let suffix = &self.rdns[self.rdns.len() - ancestor.rdns.len()..];
-        suffix
-            .iter()
-            .zip(ancestor.rdns.iter())
-            .all(|(a, b)| a.normalized() == b.normalized())
+        rdns_same(suffix, &ancestor.rdns)
     }
 
     /// Alias for [`Self::is_descendant_of`].
@@ -348,10 +388,11 @@ impl DistinguishedName {
     /// PHP equivalent: `DistinguishedName::isSiblingOf`.
     #[must_use]
     pub fn is_sibling_of(&self, other: &Self) -> bool {
-        match (self.parent_dn(), other.parent_dn()) {
-            (Some(a), Some(b)) => a.eq_dn(&b),
-            _ => false,
+        if self.rdns.len() <= 1 || other.rdns.len() <= 1 {
+            return false;
         }
+        let (a, b) = (&self.rdns[1..], &other.rdns[1..]);
+        !rdns_empty(a) && !rdns_empty(b) && rdns_same(a, b)
     }
 }
 
@@ -496,10 +537,13 @@ impl DistinguishedNameBuilder {
                 escape_dn_value(&bad.attribute)
             )));
         }
+        // The built string escapes every value, so a multi-valued RDN from the seed becomes a
+        // single value holding `+` (as in PHP); rebuild the RDNs to match that string.
+        let literal = |rdn: &Rdn| Rdn::new(rdn.attribute.clone(), rdn.value.clone());
         let ordered: Vec<Rdn> = if self.reverse {
-            self.rdns.iter().rev().cloned().collect()
+            self.rdns.iter().rev().map(literal).collect()
         } else {
-            self.rdns.clone()
+            self.rdns.iter().map(literal).collect()
         };
         let raw = ordered
             .iter()
@@ -535,13 +579,42 @@ fn parse_rdns(input: &str) -> Result<Vec<Rdn>> {
             )));
         }
         let value = unescape_dn_value(raw_val)?;
+        let avas = parse_avas(attr, raw_val)?;
         rdns.push(Rdn {
             attribute: attr.to_owned(),
             value,
+            avas,
         });
     }
 
     Ok(rdns)
+}
+
+/// Splits an RDN value on unescaped `+` (outside quotes) into attribute value assertion keys,
+/// sorted. The first AVA belongs to `attr`; each further one must be `type=value`, and one that
+/// is not gets an empty type, so it can never equal a valid AVA or a literal value.
+fn parse_avas(attr: &str, raw_val: &str) -> Result<Vec<AvaKey>> {
+    let pieces = split_unescaped(raw_val, b'+')?;
+    let mut avas = Vec::with_capacity(pieces.len());
+    let mut pieces = pieces.into_iter();
+    let first = pieces.next().unwrap_or_default();
+    avas.push(ava_key(attr, &unescape_dn_value_bytes(first)?));
+    for piece in pieces {
+        let piece = piece.trim_start_matches(DN_SPACE);
+        let key = match split_rdn_attr_value(piece) {
+            Ok((ava_attr, ava_val)) if is_valid_attr_type(ava_attr.trim_matches(DN_SPACE)) => ava_key(
+                ava_attr.trim_matches(DN_SPACE),
+                &unescape_dn_value_bytes(ava_val)?,
+            ),
+            _ => (
+                String::new(),
+                unescape_dn_value_bytes(piece)?.to_ascii_lowercase(),
+            ),
+        };
+        avas.push(key);
+    }
+    avas.sort();
+    Ok(avas)
 }
 
 fn is_valid_attr_type(attr: &str) -> bool {
@@ -562,6 +635,11 @@ fn is_valid_attr_type(attr: &str) -> bool {
 }
 
 fn split_unescaped_commas(input: &str) -> Result<Vec<&str>> {
+    split_unescaped(input, b',')
+}
+
+/// Splits `input` on `separator` where it is neither escaped nor inside a quoted value.
+fn split_unescaped(input: &str, separator: u8) -> Result<Vec<&str>> {
     let mut parts = Vec::new();
     let bytes = input.as_bytes();
     let mut start = 0;
@@ -580,7 +658,7 @@ fn split_unescaped_commas(input: &str) -> Result<Vec<&str>> {
                 in_quotes = !in_quotes;
                 i += 1;
             }
-            b',' if !in_quotes => {
+            b if b == separator && !in_quotes => {
                 parts.push(&input[start..i]);
                 start = i + 1;
                 i += 1;
@@ -616,6 +694,11 @@ fn split_rdn_attr_value(segment: &str) -> Result<(&str, &str)> {
 /// Unescapes an RFC 4514 RDN attribute value (handling `\XX`, `\<special>`, and unescaped
 /// leading/trailing whitespace trimming).
 fn unescape_dn_value(raw: &str) -> Result<String> {
+    Ok(String::from_utf8_lossy(&unescape_dn_value_bytes(raw)?).into_owned())
+}
+
+/// [`unescape_dn_value`] without the lossy UTF-8 conversion.
+fn unescape_dn_value_bytes(raw: &str) -> Result<Vec<u8>> {
     // Trim leading unescaped spaces.
     let bytes = raw.as_bytes();
     let mut start = 0;
@@ -651,7 +734,7 @@ fn unescape_dn_value(raw: &str) -> Result<String> {
                     j += 1;
                 }
             }
-            return Ok(String::from_utf8_lossy(&out).into_owned());
+            return Ok(out);
         }
     }
 
@@ -681,5 +764,5 @@ fn unescape_dn_value(raw: &str) -> Result<String> {
     }
 
     out.truncate(last_non_trim_len);
-    Ok(String::from_utf8_lossy(&out).into_owned())
+    Ok(out)
 }

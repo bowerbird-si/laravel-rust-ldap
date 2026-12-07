@@ -37,10 +37,12 @@ pub mod testing;
 pub mod transport;
 
 pub use client::{GroupLookupStrategy, GroupQueryOptions, LdapClient, ResolvedGroups, extract_group_names};
-pub use config::{DEFAULT_LDAP_PORT, DEFAULT_LDAPS_PORT, LdapConnectionConfig, TlsMode, parse_server_url};
+pub use config::{
+    DEFAULT_LDAP_PORT, DEFAULT_LDAPS_PORT, LdapConnectionConfig, TlsMode, parse_server_url, redact_host,
+};
 pub use dn::{DistinguishedName, DistinguishedNameBuilder, Rdn};
 pub use entry::{AttributeValue, LdapEntry};
-pub use error::{LdapError, Result};
+pub use error::{LdapError, Result, result_code_name};
 pub use escape::{
     EscapeFlags, escape_bytes, escape_dn_and_filter, escape_dn_bytes, escape_dn_value, escape_dn_with_ignore,
     escape_filter_bytes, escape_filter_value, escape_filter_with_ignore, escape_value, render_user_filter,
@@ -49,4 +51,6 @@ pub use escape::{
 pub use filter::{Filter, OID_MATCHING_RULE_IN_CHAIN, Operator, QueryBuilder, SearchScope};
 pub use guid::{Guid, format_big_endian_uuid};
 pub use testing::{MockTransport, RecordedBind, RecordedSearch};
-pub use transport::{BoxFuture, Ldap3Transport, LdapTransport, SearchRequest};
+pub use transport::{
+    BoxFuture, Ldap3Transport, LdapTransport, SearchRequest, SearchResponse, TransportSession,
+};

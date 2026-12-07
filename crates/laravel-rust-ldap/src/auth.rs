@@ -3,6 +3,8 @@
 //! Mirrors `LdapRecord\Laravel\LdapUserAuthenticator` and BookStack's
 //! `BookStack\Access\LdapService` user login and attribute mapping flow.
 
+use std::fmt;
+
 use laravel_rust_ldap_core::{GroupQueryOptions, LdapClient, LdapEntry, Result};
 
 /// Attribute mapping and group synchronization rules for [`LdapAuthenticator`].
@@ -46,7 +48,10 @@ impl Default for LdapUserMapping {
 }
 
 /// Authenticated LDAP user profile returned by [`LdapAuthenticator::attempt`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// `Debug` shows metadata only (which fields are set and how many groups), never the user's DN,
+/// identifier, name, email, groups or photo.
+#[derive(Clone, PartialEq, Eq)]
 pub struct LdapAuthResult {
     /// Raw directory entry returned by the LDAP server.
     pub entry: LdapEntry,
@@ -64,6 +69,21 @@ pub struct LdapAuthResult {
     pub group_dns: Vec<String>,
     /// Raw avatar / thumbnail bytes when `thumbnail_attribute` is configured and present.
     pub thumbnail: Option<Vec<u8>>,
+}
+
+impl fmt::Debug for LdapAuthResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LdapAuthResult")
+            .field("entry", &self.entry)
+            .field("dn", &"[REDACTED]")
+            .field("uid", &"[REDACTED]")
+            .field("display_name", &"[REDACTED]")
+            .field("email", &self.email.as_ref().map(|_| "[REDACTED]"))
+            .field("groups", &self.groups.len())
+            .field("group_dns", &self.group_dns.len())
+            .field("thumbnail", &self.thumbnail.as_ref().map(Vec::len))
+            .finish()
+    }
 }
 
 /// High-level authenticator combining [`LdapClient`] with [`LdapUserMapping`] for Laravel login

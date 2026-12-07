@@ -116,7 +116,7 @@ id = "distinguished-name-relations-and-builder"
 upstream = "DistinguishedName (isChildOf, isParentOf, isDescendantOf, isAncestorOf, isSiblingOf) and DistinguishedNameBuilder"
 status = "diverged"
 core = true
-reason = "Relations compare whole normalized RDNs; PHP `isDescendantOf` uses `str_ends_with`, so it reports `cn=Jane,ou=Users,...` as a descendant of `u=Users,...` (case `dn-relations-partial-rdn-suffix`). `DistinguishedNameBuilder::build` returns an empty DN for an attribute type that is not an RFC 4514 name or OID, where PHP builds a DN with injected components."
+reason = "Relations compare whole RDNs, and a multi-valued RDN by its attribute value assertions (so `cn=a+uid=b` never equals `cn=a\\+uid\\=b`); PHP `isDescendantOf` uses `str_ends_with`, so it reports `cn=Jane,ou=Users,...` as a descendant of `u=Users,...` (case `dn-relations-partial-rdn-suffix`). `DistinguishedNameBuilder::build` returns an empty DN for an attribute type that is not an RFC 4514 name or OID, where PHP builds a DN with injected components."
 tests = [
   "crates/core/tests/conformance.rs::conformance_dn",
   "conformance/cases/dn.json#dn-relations-child-parent",
@@ -130,6 +130,8 @@ tests = [
   "conformance/cases/dn.json#dn-relations-partial-rdn-suffix",
   "crates/core/tests/hardening.rs::dn_builder_refuses_attribute_type_injection",
   "crates/core/tests/hardening.rs::rdn_suffix_comparison_is_per_rdn_not_per_string",
+  "crates/core/tests/release_gate.rs::multi_valued_rdns_are_compared_by_their_assertions",
+  "crates/core/tests/release_gate.rs::group_deduplication_keeps_multi_valued_and_literal_group_dns_apart",
 ]
 
 [[ability]]
@@ -190,7 +192,7 @@ id = "authentication-and-empty-password-guard"
 upstream = "Auth\\Guard::attempt() / LdapUserAuthenticator::attempt() with UsernameRequiredException and PasswordRequiredException"
 status = "diverged"
 core = true
-reason = "In addition to rejecting empty usernames and passwords per RFC 4513 §5.1.2 before touching the transport, Rust also rejects NUL bytes in usernames/DNs/passwords and fails closed with `LdapError::AmbiguousUser` when a user filter matches more than one entry."
+reason = "In addition to rejecting empty usernames and passwords per RFC 4513 §5.1.2 before touching the transport (in `LdapClient` and in `Ldap3Transport::bind`), Rust also rejects NUL bytes in usernames/DNs/passwords, fails closed with `LdapError::AmbiguousUser` when a user filter matches more than one entry and with `SearchFailed { code: Some(4) }` when the lookup stopped at `sizeLimitExceeded`, and never leaves the shared connection bound as the end user, even when the authentication future is dropped."
 tests = [
   "crates/core/tests/client_and_security.rs::empty_password_and_nul_bind_guard_rejects_before_transport",
   "crates/core/tests/client_and_security.rs::authenticate_user_succeeds_and_rebinds_service_account",
@@ -200,6 +202,13 @@ tests = [
   "crates/core/tests/hardening.rs::failed_service_rebind_closes_the_connection_and_fails",
   "crates/core/tests/hardening.rs::user_bind_and_service_rebind_are_not_interleaved_with_other_operations",
   "crates/core/tests/hardening.rs::whitespace_only_username_is_rejected_before_the_transport",
+  "crates/core/tests/release_gate.rs::one_entry_then_size_limit_exceeded_fails_closed_for_user_lookup_and_login",
+  "crates/core/tests/release_gate.rs::incomplete_lookups_without_a_single_entry_fail_closed_too",
+  "crates/core/tests/release_gate.rs::a_completed_single_match_still_authenticates",
+  "crates/core/tests/release_gate.rs::dropping_authentication_mid_user_bind_does_not_leak_the_user_bind",
+  "crates/core/tests/release_gate.rs::dropping_authentication_mid_service_rebind_does_not_leak_the_user_bind",
+  "crates/core/tests/release_gate.rs::clients_built_separately_on_one_transport_share_the_session_lock",
+  "crates/core/tests/release_gate.rs::ldap3_transport_bind_refuses_empty_dn_password_and_nul_bytes",
   "crates/core/tests/client_and_security.rs::filter_injection_attempt_is_escaped_on_wire",
   "crates/laravel-rust-ldap/tests/adapter.rs::ldap_authenticator_bookstack_mapping_groups_and_thumbnail",
 ]
@@ -209,13 +218,19 @@ id = "connection-config-tls-and-referrals"
 upstream = "Configuration\\DomainConfiguration and config/ldap.php"
 status = "diverged"
 core = true
-reason = "Defaults to `TlsMode::StartTls` (instead of plaintext `ldap://`) and uses StartTLS for any `ldap://` host unless `TlsMode::Plain`, uses pure-Rust `ldap3` + `rustls` (`ring`) with strict certificate verification on by default and no C `libldap` or OpenSSL dependency, never follows referrals (`follow_referrals` is accepted but inert), rejects host URLs with credentials or paths, and sends a default size limit of 1000."
+reason = "Defaults to `TlsMode::StartTls` (instead of plaintext `ldap://`) and uses StartTLS for any `ldap://` host unless `TlsMode::Plain`, uses pure-Rust `ldap3` + `rustls` (`ring`) with strict certificate verification on by default and no C `libldap` or OpenSSL dependency, never follows referrals (`follow_referrals` is accepted but inert), rejects host URLs with credentials or paths (and never shows them in `Debug` or errors), rejects a bind password without a bind DN instead of binding anonymously, sends a default size limit of 1000, and bounds each search by one overall deadline and a client-side entry count."
 tests = [
   "crates/core/tests/client_and_security.rs::config_security_defaults_validation_and_secret_redaction",
   "crates/laravel-rust-ldap/tests/adapter.rs::ldap_config_reads_ldaprecord_env_vars_and_redacts_password",
   "crates/laravel-rust-ldap/tests/adapter.rs::ldap_config_supports_bookstack_env_aliases_and_ldaps",
   "crates/core/tests/hardening.rs::ldap_urls_never_downgrade_and_never_carry_credentials",
   "crates/core/tests/hardening.rs::searches_without_a_limit_get_the_default_size_limit",
+  "crates/core/tests/release_gate.rs::config_debug_and_errors_never_show_host_credentials_paths_or_queries",
+  "crates/core/tests/release_gate.rs::search_request_entry_and_value_debug_show_metadata_only",
+  "crates/core/tests/release_gate.rs::a_bind_password_without_a_bind_dn_is_rejected",
+  "crates/laravel-rust-ldap/tests/adapter.rs::a_password_without_a_username_is_a_configuration_error_not_an_anonymous_bind",
+  "crates/laravel-rust-ldap/tests/adapter.rs::ldap_config_debug_redacts_hosts_carrying_credentials_or_paths",
+  "crates/laravel-rust-ldap/tests/adapter.rs::ldap_auth_result_debug_shows_metadata_only",
 ]
 
 [[ability]]
@@ -224,6 +239,8 @@ upstream = "LdapServiceProvider, LdapAuthServiceProvider, and Container multi-co
 status = "covered"
 core = true
 tests = [
+  "crates/laravel-rust-ldap/tests/adapter.rs::the_service_provider_registers_manager_client_and_authenticator_in_the_container",
+  "crates/laravel-rust-ldap/tests/adapter.rs::the_service_provider_refuses_to_boot_with_a_password_only_configuration",
   "crates/laravel-rust-ldap/tests/adapter.rs::ldap_manager_manages_default_and_named_connections",
   "crates/laravel-rust-ldap/tests/adapter.rs::ldap_authenticator_bookstack_mapping_groups_and_thumbnail",
 ]

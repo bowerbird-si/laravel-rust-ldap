@@ -7,8 +7,8 @@ use std::time::Duration;
 use laravel_rust_ldap_core::{
     BoxFuture, DistinguishedName, DistinguishedNameBuilder, EscapeFlags, GroupQueryOptions, LdapClient,
     LdapConnectionConfig, LdapEntry, LdapError, LdapTransport, MockTransport, QueryBuilder, SearchRequest,
-    TlsMode, escape_bytes, escape_dn_value, escape_dn_with_ignore, escape_filter_bytes, render_user_filter,
-    render_user_filter_hex, validate_filter_syntax,
+    SearchResponse, TlsMode, TransportSession, escape_bytes, escape_dn_value, escape_dn_with_ignore,
+    escape_filter_bytes, render_user_filter, render_user_filter_hex, validate_filter_syntax,
 };
 
 const SVC_DN: &str = "cn=svc,dc=example,dc=com";
@@ -42,6 +42,7 @@ struct Scripted {
     service_binds_allowed: Mutex<usize>,
     bind_delay: Duration,
     on_search: Box<SearchFn>,
+    session: TransportSession,
 }
 
 impl Scripted {
@@ -51,6 +52,7 @@ impl Scripted {
             service_binds_allowed: Mutex::new(service_binds_allowed),
             bind_delay: Duration::ZERO,
             on_search,
+            session: TransportSession::new(),
         }
     }
 
@@ -79,7 +81,7 @@ impl LdapTransport for Scripted {
             } else {
                 Err(LdapError::BindFailed {
                     code: Some(49),
-                    message: "Invalid credentials".to_owned(),
+                    message: "invalidCredentials",
                 })
             }
         })
@@ -92,14 +94,14 @@ impl LdapTransport for Scripted {
         })
     }
 
-    fn search<'a>(&'a self, request: &'a SearchRequest) -> BoxFuture<'a, Result<Vec<LdapEntry>, LdapError>> {
+    fn search<'a>(&'a self, request: &'a SearchRequest) -> BoxFuture<'a, Result<SearchResponse, LdapError>> {
         Box::pin(async move {
             self.log.lock().unwrap().push(Op::Search {
                 base: request.base_dn.clone(),
                 filter: request.filter.clone(),
                 size_limit: request.size_limit,
             });
-            (self.on_search)(request)
+            (self.on_search)(request).map(SearchResponse::complete)
         })
     }
 
@@ -108,6 +110,10 @@ impl LdapTransport for Scripted {
             self.log.lock().unwrap().push(Op::Unbind);
             Ok(())
         })
+    }
+
+    fn session(&self) -> &TransportSession {
+        &self.session
     }
 }
 
@@ -315,7 +321,7 @@ async fn group_traversal_skips_dangling_groups_and_respects_caps() {
             if req.base_dn.starts_with("cn=Gone") {
                 Err(LdapError::SearchFailed {
                     code: Some(32),
-                    message: "No such object".to_owned(),
+                    message: "noSuchObject",
                 })
             } else if req.base_dn.starts_with("cn=Live") {
                 Ok(vec![LdapEntry::new(req.base_dn.clone()).with_attr(
@@ -340,7 +346,7 @@ async fn group_traversal_skips_dangling_groups_and_respects_caps() {
         Box::new(|_| {
             Err(LdapError::SearchFailed {
                 code: Some(50),
-                message: "Insufficient access".to_owned(),
+                message: "insufficientAccessRights",
             })
         }),
     ));

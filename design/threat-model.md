@@ -92,12 +92,18 @@ code that stops each one, and what remains the application's job. Paths are rela
   - The parser (`dn.rs::parse_rdns`) follows OpenLDAP's `ldap_explode_dn`: only space, TAB, LF and
     CR are insignificant around separators (form feed, vertical tab and Unicode spaces are kept), an
     escaped trailing space (`cn=a\ `) is kept, quoted values and `\XX` escapes are decoded, and a
-    multi-valued RDN keeps its `+` inside the value exactly as LdapRecord does. This was a fuzzing
-    find: the parser used `str::trim`, which also strips form feed and Unicode spaces.
-  - `is_descendant_of`, `is_child_of` and `is_sibling_of` compare whole normalized RDNs. PHP compares
-    lowercased strings with `str_ends_with`, so in PHP `cn=Jane,ou=Users,dc=example,dc=com` is a
-    descendant of `u=Users,dc=example,dc=com`. An application that scopes access by OU gets the
-    stricter answer here.
+    multi-valued RDN keeps its `+` inside the value for `first_value`, `values` and `components`
+    exactly as LdapRecord does. This was a fuzzing find: the parser used `str::trim`, which also
+    strips form feed and Unicode spaces.
+  - Comparison is structural. Each RDN also keeps its attribute value assertions (split on
+    unescaped `+`, each a lowercased type and the exact unescaped value bytes, sorted), and
+    `eq_dn`, `normalized`, `is_descendant_of`, `is_child_of`, `is_sibling_of` and group
+    de-duplication compare those. So the multi-valued `cn=a+uid=b,dc=example` never equals the
+    single value `cn=a\+uid\=b,dc=example`, although both have the first value `a+uid=b`; before
+    the release gate both normalized to the same string. PHP compares lowercased strings with
+    `str_ends_with`, so in PHP `cn=Jane,ou=Users,dc=example,dc=com` is a descendant of
+    `u=Users,dc=example,dc=com`. An application that scopes access by OU gets the stricter answer
+    here.
 - **Residual:** like PHP, a value with a leading or trailing TAB or LF is not escaped, and DN parsers
   (OpenLDAP and this one) drop those characters. Values come from the directory or from the
   application, not from login input.
@@ -105,7 +111,8 @@ code that stops each one, and what remains the application's job. Paths are rela
   `dn-form-feed-is-significant`, `dn-relations-partial-rdn-suffix`, `dn-escaped-nul`),
   `tests/hardening.rs::escaping_matches_php_ext_ldap_and_keeps_rfc4514_nul_rule`,
   `dn_builder_refuses_attribute_type_injection`, `rdn_suffix_comparison_is_per_rdn_not_per_string`,
-  fuzz target `rfc4514_dn_escape` (escaped values have no raw special character or edge space and
+  `tests/release_gate.rs::multi_valued_rdns_are_compared_by_their_assertions`,
+  `group_deduplication_keeps_multi_valued_and_literal_group_dns_apart`, fuzz target `rfc4514_dn_escape` (escaped values have no raw special character or edge space and
   parse back to themselves; parsed DNs survive re-serialization; relations are consistent; the
   builder never adds more than one RDN per call).
 
@@ -114,15 +121,23 @@ code that stops each one, and what remains the application's job. Paths are rela
 - **Attack:** an empty password turns a simple bind into an "unauthenticated" bind, which many
   servers answer with success. A login that trusts that result accepts any username with an empty
   password. A NUL byte can truncate the password in C code; an empty DN is an anonymous bind.
-- **Mitigation:** `client.rs::validate_non_empty_bind_inputs` runs before any transport call in
-  `bind_user`, `authenticate_user`, `authenticate_query` and the internal user bind: an empty or
-  whitespace-only DN or username, an empty password, or a NUL byte in either fails with
-  `UsernameRequired` or `PasswordRequired`. The service account gets the same check
-  (`bind_service_locked`); a DN with no password is `PasswordRequired`, never an anonymous bind.
-  Anonymous binds happen only through `bind_anonymous`, or when no service account is configured at
-  all, and never to check a user's password.
+- **Mitigation:** `transport.rs::validate_bind_inputs` runs before any transport call in
+  `bind_user`, `authenticate_user`, `authenticate_query` and the internal user bind, and again
+  inside the exported `Ldap3Transport::bind` itself, so code that uses the transport directly gets
+  the same guard: an empty or whitespace-only DN or username, an empty password, or a NUL byte in
+  either fails with `UsernameRequired` or `PasswordRequired` before anything is sent. The service
+  account gets the same check (`bind_service_locked`); a DN with no password is
+  `PasswordRequired`, never an anonymous bind. A password with no DN is a configuration error
+  (`LdapConnectionConfig::validate`, and `LdapConfig::to_connection_config` for `LDAP_PASSWORD`
+  without `LDAP_USERNAME`); before the release gate the adapter dropped the password and bound
+  anonymously. Anonymous binds happen only through `bind_anonymous`, or when neither a DN nor a
+  password is configured, and never to check a user's password.
 - **Tests:** `tests/client_and_security.rs::empty_password_and_nul_bind_guard_rejects_before_transport`,
-  `tests/hardening.rs::whitespace_only_username_is_rejected_before_the_transport`.
+  `tests/hardening.rs::whitespace_only_username_is_rejected_before_the_transport`,
+  `tests/release_gate.rs::ldap3_transport_bind_refuses_empty_dn_password_and_nul_bytes`,
+  `a_bind_password_without_a_bind_dn_is_rejected`,
+  `crates/laravel-rust-ldap/tests/adapter.rs::a_password_without_a_username_is_a_configuration_error_not_an_anonymous_bind`,
+  `the_service_provider_refuses_to_boot_with_a_password_only_configuration`.
 
 ### T4: StartTLS downgrade, MITM and certificate acceptance
 
@@ -165,25 +180,40 @@ code that stops each one, and what remains the application's job. Paths are rela
 - **Mitigation:** `find_user`, `find_user_by_filter`, `authenticate_user` and `authenticate_query`
   ask for at most two entries and fail closed with `AmbiguousUser` when two come back. `find_user`
   and `authenticate_query` now force the limit to 2 whatever the query sets; before this review a
-  query with `.limit(1)` hid the second match. A server that stops at the size limit
-  (`sizeLimitExceeded`) still returns the entries it found, so the ambiguity is still seen.
+  query with `.limit(1)` hid the second match. The transport reports whether a search completed
+  (`SearchResponse::size_limit_exceeded`), and a user lookup accepts one entry only from a
+  completed search: one entry followed by `sizeLimitExceeded` (for example under a server-side
+  administrative limit of 1) is `SearchFailed { code: Some(4) }`, never a unique match. Before the
+  release gate such a partial result authenticated as the user. Ordinary searches keep partial
+  results, like PHP.
 - **Tests:** `tests/client_and_security.rs::ambiguous_user_lookup_fails_closed`,
-  `tests/hardening.rs::find_user_ambiguity_cannot_be_hidden_by_a_caller_limit`.
+  `tests/hardening.rs::find_user_ambiguity_cannot_be_hidden_by_a_caller_limit`,
+  `tests/release_gate.rs::one_entry_then_size_limit_exceeded_fails_closed_for_user_lookup_and_login`,
+  `incomplete_lookups_without_a_single_entry_fail_closed_too`.
 
 ### T7: Bind state confusion on a shared connection
 
 - **Attack:** the client keeps one connection. If task A binds as an end user while task B's search
   runs on the same connection, B's search runs with A's rights (or anonymously after A's failed
   bind). If the service-account rebind after a login fails, later searches run as the last user.
-- **Mitigation:** every `LdapClient` method holds a session lock (shared by clones) for its whole
-  operation, so the user bind and the service rebind in `authenticate_*` are never interleaved with
-  another operation. When the rebind fails, the client closes the connection (`unbind`) and returns
-  the error, so nothing runs as the end user. `Ldap3Transport` drops a connection after an I/O
-  error or timeout, because its bind state is then unknown; the next operation reconnects unbound.
-  `bind_user` on its own deliberately leaves the connection bound (PHP `stayBound`); the type
-  documentation says to use a separate client for that.
+- **Mitigation:** every `LdapClient` method holds the transport's session lock
+  (`TransportSession`, returned by `LdapTransport::session`) for its whole operation, so the user
+  bind and the service rebind in `authenticate_*` are never interleaved with another operation.
+  The lock lives in the transport, so clones and clients built separately with `with_transport` on
+  the same `Arc` share it; before the release gate each `with_transport` call made its own lock.
+  When the rebind fails, the client closes the connection (`unbind`) and returns the error, so
+  nothing runs as the end user. Authentication is cancellation-safe: the session is marked
+  `user_bound` before the user bind and cleared only after the service rebind completes, so if the
+  future is dropped at any await in between, the next operation on any client closes the
+  connection before using it. `Ldap3Transport` drops a connection after an I/O error, a timeout, a
+  malformed message or an overlong result, because its state is then unknown; the next operation
+  reconnects unbound. `bind_user` on its own deliberately leaves the connection bound (PHP
+  `stayBound`); the type documentation says to use a separate transport for that.
 - **Tests:** `tests/hardening.rs::user_bind_and_service_rebind_are_not_interleaved_with_other_operations`
-  (fails if the lock is removed from `search`), `failed_service_rebind_closes_the_connection_and_fails`.
+  (fails if the lock is removed from `search`), `failed_service_rebind_closes_the_connection_and_fails`,
+  `tests/release_gate.rs::dropping_authentication_mid_user_bind_does_not_leak_the_user_bind`,
+  `dropping_authentication_mid_service_rebind_does_not_leak_the_user_bind`,
+  `clients_built_separately_on_one_transport_share_the_session_lock`.
 
 ### T8: Nested and circular groups
 
@@ -204,14 +234,22 @@ code that stops each one, and what remains the application's job. Paths are rela
 - **Attack:** a broad query or a hostile server returns millions of entries; a slow server holds the
   login handler open.
 - **Mitigation:** searches without a limit are sent with `default_size_limit` (1000, the same as
-  Active Directory's `MaxPageSize`; `0` removes it). Every connect, bind and search has the
-  configured timeout (default 5 s) on the client side, and searches send it as the server time
-  limit. A timeout drops the connection. Parsers (`escape.rs`, `dn.rs`, `guid.rs`, `entry.rs`) are
-  linear, never recurse on input, and never panic: fuzzed, and the crate denies `unwrap` and
-  `expect` and forbids `unsafe`.
-- **Residual:** `ldap3` buffers a search result in memory before returning it, so the size limit, not
-  a byte limit, bounds memory. Large binary attributes (`jpegPhoto`) are returned as sent.
-- **Tests:** `tests/hardening.rs::searches_without_a_limit_get_the_default_size_limit`, all fuzz targets.
+  Active Directory's `MaxPageSize`; `0` removes it). Every connect and bind has the configured
+  timeout (default 5 s) on the client side. A search is streamed (`ldap3::streaming_search`) under
+  one overall deadline of that timeout, however slowly the server sends entries, and also sends it
+  as the server time limit. The client counts entries itself and stops reading when the server
+  sends more than the size limit, whether or not the server honours it. A timeout or an overlong
+  result drops the connection, which still has the search in flight. Entries are decoded by
+  `transport.rs::decode_search_entry`, which returns `LdapError::Protocol` for any malformed BER
+  shape and drops the connection; `ldap3::SearchEntry::construct`, used before the release gate,
+  panics on a malformed entry. Parsers (`escape.rs`, `dn.rs`, `guid.rs`, `entry.rs`) are linear,
+  never recurse on input, and never panic: fuzzed, and the crate denies `unwrap` and `expect` and
+  forbids `unsafe`.
+- **Residual:** the size limit, not a byte limit, bounds memory. Large binary attributes
+  (`jpegPhoto`) are returned as sent. `ldap3` decodes each message before the client sees it.
+- **Tests:** `tests/hardening.rs::searches_without_a_limit_get_the_default_size_limit`, unit tests
+  `transport::tests::malformed_entries_are_protocol_errors_not_panics` and
+  `decodes_a_well_formed_entry_with_text_and_binary_values`, all fuzz targets.
 
 ### T10: Secret exposure
 
@@ -220,17 +258,28 @@ code that stops each one, and what remains the application's job. Paths are rela
 - **Mitigation:** `LdapConnectionConfig.bind_password`, `LdapConfig.password` and `MockTransport`'s
   credentials are `Zeroizing<String>` (wiped on drop). Every `Debug` implementation that can hold a
   secret prints `[REDACTED]` (`LdapConnectionConfig`, `LdapConfig`, `Ldap3Transport`, `LdapClient`,
-  `MockTransport`). No `LdapError` message contains a password: bind errors carry the server's
-  diagnostic text only, and `RecordedBind` stores no password. Host entries with user information
-  (`ldap://user:password@host`) are rejected without repeating the entry. User passwords are
-  borrowed (`&str`) and never stored.
+  `MockTransport`). Host entries appear in `Debug` only when they are a plain host or
+  `ldap(s)://host[:port]` (`config.rs::redact_host`); a host carrying `user:password@`, a path or a
+  query is `[REDACTED]`, also before validation. `SearchRequest`, `LdapEntry`, `AttributeValue`
+  and `LdapAuthResult` have metadata-only `Debug`: scope, size limit, attribute names, the filter
+  with every assertion value replaced by `?`, attribute value counts and lengths; never the DN,
+  filter values, attribute values, email, identifier or groups. Bind, search and transport errors
+  carry the LDAP result code and a fixed local description (`error.rs::result_code_name`), never
+  the server's diagnostic text or an `ldap3` error message, which can echo request data. URL
+  validation errors name the problem without repeating the host entry. `RecordedBind` stores no
+  password. User passwords are borrowed (`&str`) and never stored.
 - **Residual:** `ldap3` copies passwords into its encode buffers, which are not wiped; the framework's
-  environment store keeps the raw `LDAP_PASSWORD`; the directory's own diagnostic text is passed on
-  as is.
+  environment store keeps the raw `LDAP_PASSWORD`. `DistinguishedName`, `QueryBuilder` and
+  `MockTransport`'s recorded searches still show DNs and filters in `Debug`; they hold application
+  data, not credentials.
 - **Tests:** `tests/client_and_security.rs::config_security_defaults_validation_and_secret_redaction`,
   `crates/laravel-rust-ldap/tests/adapter.rs::ldap_config_reads_ldaprecord_env_vars_and_redacts_password`,
-  `tests/hardening.rs::ldap_urls_never_downgrade_and_never_carry_credentials`, fuzz target
-  `entry_and_guid` (no configuration, section or error prints the bind password).
+  `ldap_config_debug_redacts_hosts_carrying_credentials_or_paths`, `ldap_auth_result_debug_shows_metadata_only`,
+  `tests/hardening.rs::ldap_urls_never_downgrade_and_never_carry_credentials`,
+  `tests/release_gate.rs::config_debug_and_errors_never_show_host_credentials_paths_or_queries`,
+  `search_request_entry_and_value_debug_show_metadata_only`, unit test
+  `transport::tests::server_diagnostics_never_reach_error_text`, fuzz target `entry_and_guid` (no
+  configuration, section or error prints the bind password).
 
 ### T11: Untrusted entry and identifier data
 
@@ -248,7 +297,8 @@ code that stops each one, and what remains the application's job. Paths are rela
 - **Rate limiting and lockout.** Limit attempts per account and per client before calling
   `LdapAuthenticator::attempt`; the directory's lockout policy applies to every failed bind.
 - **Password policy, expiry and "must change password".** The directory decides; a bind failure is
-  `Ok(None)` and its diagnostic is in `BindFailed`.
+  `Ok(None)`; the result code is in `BindFailed`. The directory's diagnostic text (such as Active
+  Directory's `data 532` for an expired password) is not passed on.
 - **Directory ACLs and the service account's rights.** Give the service account read access to the
   user and group subtrees only.
 - **Account linking.** Link local accounts on an immutable identifier (`objectGUID`, `entryUUID`),
@@ -267,4 +317,17 @@ code that stops each one, and what remains the application's job. Paths are rela
   result sets, DN builder attribute-type injection, credentials echoed from host URLs, double
   placeholder expansion and dangling escapes in user filter templates, the DN parser's whitespace
   handling (fuzzing), and the DN edge-space escape under `ignore`. Fixture generation now requires
-  PHP's ext-ldap instead of an emulation, and the BookStack cases call BookStack's code paths.
+  PHP's ext-ldap instead of an emulation. The BookStack cases run small local PHP functions that
+  mirror BookStack's `LdapService` logic with native ext-ldap primitives (`ldap_escape`,
+  `ldap_explode_dn`, `strtr`); they do not load BookStack's own classes, which need a full
+  BookStack application.
+- 2026-12-07, final release gate (Codex `xhigh`, an agent that did not write the port): fixed a
+  single entry followed by `sizeLimitExceeded` authenticating as a unique match (T6),
+  authentication that left the shared connection bound as the end user when its future was
+  dropped, and a session lock that was per client instead of per transport (T7), the exported
+  `Ldap3Transport::bind` skipping the empty-password guard (T3), server diagnostics, raw host
+  entries, filter values and entry data in errors and `Debug` output (T10), searches bounded only
+  by server cooperation and a per-message timeout (T9), a panic on a malformed entry (T9), DN
+  comparison conflating multi-valued RDNs with single values holding `+` (T2), and a password-only
+  Laravel configuration silently binding anonymously (T3). Added a container-level test of
+  `LdapServiceProvider`.

@@ -95,9 +95,10 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 - **StartTLS by default:** `LdapConnectionConfig` defaults to `TlsMode::StartTls` (mandatory RFC 4511 StartTLS before any bind) with strict `rustls` certificate verification and `follow_referrals = false`, whereas PHP `DomainConfiguration` defaults to plaintext `ldap://`.
 - **Readable RFC 4515 query compilation:** `QueryBuilder::compile()` and `render_user_filter` escape only RFC 4515 special characters instead of hex-encoding every byte. `QueryBuilder::compile_hex()` and `render_user_filter_hex` give byte-for-byte `LdapRecord\Query\Builder::getQuery()` and BookStack `buildFilter` output.
 - **RFC 4514 NUL escaping:** `escape_dn_value` escapes NUL as `\00`; PHP's `ldap_escape(..., LDAP_ESCAPE_DN)` copies it raw. Otherwise escaping matches PHP's ext-ldap byte for byte.
-- **Stricter DN handling:** `is_descendant_of` compares whole RDNs (PHP's string suffix match says `ou=Users,…` is inside `u=Users,…`), and `DistinguishedNameBuilder` refuses invalid attribute types.
-- **Stricter authentication guards:** `bind_user`, `authenticate_user`, and `authenticate_query` reject NUL bytes in addition to empty DNs/passwords (RFC 4513 section 5.1.2) and fail closed with `LdapError::AmbiguousUser` when a user filter matches more than one entry.
+- **Stricter DN handling:** `is_descendant_of` compares whole RDNs (PHP's string suffix match says `ou=Users,…` is inside `u=Users,…`), a multi-valued RDN never equals a single value holding `+`, and `DistinguishedNameBuilder` refuses invalid attribute types.
+- **Stricter authentication guards:** `bind_user`, `authenticate_user`, `authenticate_query` and `Ldap3Transport::bind` reject NUL bytes in addition to empty DNs/passwords (RFC 4513 section 5.1.2). User lookups fail closed with `LdapError::AmbiguousUser` when a filter matches more than one entry, and with `SearchFailed { code: Some(4) }` when the search stopped at `sizeLimitExceeded`. A password without a username is a configuration error, not an anonymous bind.
 - **Referrals are never followed**, and searches without a limit get a default size limit of 1000.
+- **No directory diagnostics in errors:** bind and search errors carry the LDAP result code and its RFC 4511 name, never the server's diagnostic text.
 - **Decoded group names:** group names are the decoded first RDN value (`Engineering, Core`), where BookStack keeps `ldap_explode_dn`'s escaped spelling (`Engineering\2C Core`).
 - **No Eloquent sync, Artisan CLI, Windows SSO, or directory write ORM:** `0.1.0` provides stateless pure-Rust escaping, DN parsing, queries, authentication, and group resolution without coupling to database ORMs or C SASL/Kerberos libraries.
 
@@ -115,7 +116,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-ldap/blob/main/docs
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-32 tests · 100 PHP fixtures · 3 fuzz targets (counted by `kit readme`)
+53 tests · 100 PHP fixtures · 3 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

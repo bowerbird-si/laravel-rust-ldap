@@ -113,11 +113,13 @@ fuzz_target!(|data: &[u8]| {
             loose.normalized(),
             loose.to_string(),
         );
-        // Values with an edge TAB or LF lose it on re-serialization (see above), as in PHP.
+        // Values with an edge TAB or LF lose it on re-serialization (see above), as in PHP, and
+        // a value whose escaped bytes are not UTF-8 is shown with U+FFFD, while DN comparison
+        // uses the exact bytes.
         let lossless = |dn: &DistinguishedName| {
             dn.values()
                 .iter()
-                .all(|v| !v.starts_with(edge_ws) && !v.ends_with(edge_ws))
+                .all(|v| !v.starts_with(edge_ws) && !v.ends_with(edge_ws) && !v.contains('\u{FFFD}'))
         };
         if let Ok(dn) = DistinguishedName::parse(raw)
             && lossless(&dn)
@@ -125,8 +127,12 @@ fuzz_target!(|data: &[u8]| {
             let again = DistinguishedName::parse(&dn.components().join(",")).expect("components re-parse");
             assert_eq!(again.values(), dn.values());
             assert_eq!(again.attributes(), dn.attributes());
-            assert!(dn.eq_dn(&again));
-            if let Some(parent) = dn.parent_dn()
+            // Components escape every value, so a multi-valued RDN (`cn=a+sn=b`) comes back as
+            // a single value holding `+` (as in PHP), which is a different DN.
+            let multi_valued = dn.parsed_rdns().iter().any(|rdn| rdn.is_multi_valued());
+            assert_eq!(dn.eq_dn(&again), !multi_valued);
+            if !multi_valued
+                && let Some(parent) = dn.parent_dn()
                 && !parent.is_empty()
             {
                 assert!(dn.is_child_of(&parent));

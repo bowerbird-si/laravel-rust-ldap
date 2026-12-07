@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use laravel::Application;
 use laravel::config::Env;
 use laravel_rust_ldap::{
     LdapAuthenticator, LdapClient, LdapConfig, LdapConnectionConfig, LdapEntry, LdapError, LdapManager,
@@ -173,4 +174,138 @@ async fn ldap_authenticator_bookstack_mapping_groups_and_thumbnail() {
     let _provider = LdapServiceProvider::new()
         .with_config(LdapConnectionConfig::new("ldap.example.com"))
         .with_user_mapping(LdapUserMapping::default());
+}
+
+#[test]
+fn a_password_without_a_username_is_a_configuration_error_not_an_anonymous_bind() {
+    for username in [None, Some(""), Some("   ")] {
+        let mut vars = vec![
+            ("LDAP_HOST", "ldap.example.com"),
+            ("LDAP_PASSWORD", "orphan-placeholder-pw"),
+        ];
+        if let Some(name) = username {
+            vars.push(("LDAP_USERNAME", name));
+        }
+        let cfg = LdapConfig::from_env(&Env::from_iter(vars));
+        assert_eq!(cfg.password.as_str(), "orphan-placeholder-pw");
+        let err = cfg.to_connection_config().expect_err("password-only config");
+        assert!(matches!(err, LdapError::Configuration(_)), "{err:?}");
+        assert!(!err.to_string().contains("orphan-placeholder-pw"));
+    }
+
+    // Neither set is an explicit anonymous configuration.
+    let anonymous = LdapConfig::from_env(&Env::from_iter([("LDAP_HOST", "ldap.example.com")]));
+    let conn = anonymous.to_connection_config().expect("anonymous config");
+    assert!(conn.bind_dn.is_none() && conn.bind_password.is_none());
+}
+
+#[test]
+fn ldap_config_debug_redacts_hosts_carrying_credentials_or_paths() {
+    let env = Env::from_iter([(
+        "LDAP_HOSTS",
+        "ldap://svc:hunter2-placeholder@ldap.example.com,ldap://ldap.example.com/?private-query,ldap2.example.com",
+    )]);
+    let cfg = LdapConfig::from_env(&env);
+    let debug = format!("{cfg:?}");
+    assert!(!debug.contains("hunter2-placeholder"), "{debug}");
+    assert!(!debug.contains("private-query"), "{debug}");
+    assert!(debug.contains("ldap2.example.com"), "{debug}");
+    let err = cfg.to_connection_config().expect_err("credential host");
+    assert!(!err.to_string().contains("hunter2-placeholder"), "{err}");
+}
+
+#[tokio::test]
+async fn ldap_auth_result_debug_shows_metadata_only() {
+    let user_dn = "cn=Private Person,ou=Users,dc=example,dc=com";
+    let entry = LdapEntry::new(user_dn)
+        .with_attr("uid", ["private-uid"])
+        .with_attr("mail", ["private@example.com"])
+        .with_attr("memberOf", ["cn=Private Group,dc=example,dc=com"]);
+    let transport = Arc::new(
+        MockTransport::new()
+            .with_credential("cn=svc,dc=example,dc=com", "svc-pass")
+            .with_credential(user_dn, "user-pass")
+            .with_search_result("(&(uid=private-uid))", vec![entry]),
+    );
+    let cfg = LdapConnectionConfig::new("ldap.example.com")
+        .with_base_dn("dc=example,dc=com")
+        .with_bind_credentials("cn=svc,dc=example,dc=com", "svc-pass");
+    let client = LdapClient::with_transport(cfg, transport).expect("client");
+    let mapping = LdapUserMapping {
+        sync_groups: true,
+        group_options: laravel_rust_ldap::GroupQueryOptions::member_of("memberOf", false),
+        ..LdapUserMapping::default()
+    };
+    let result = LdapAuthenticator::new(client, mapping)
+        .attempt("private-uid", "user-pass")
+        .await
+        .expect("auth")
+        .expect("match");
+    assert_eq!(result.groups, vec!["Private Group"]);
+
+    let debug = format!("{result:?}");
+    for secret in [
+        "Private Person",
+        "private-uid",
+        "private@example.com",
+        "Private Group",
+    ] {
+        assert!(!debug.contains(secret), "{debug}");
+    }
+    assert!(debug.contains("groups: 1"), "{debug}");
+}
+
+#[tokio::test]
+async fn the_service_provider_registers_manager_client_and_authenticator_in_the_container() {
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([
+            ("LDAP_CONNECTION", "corporate"),
+            ("LDAP_HOST", "ldap.example.com"),
+            ("LDAP_BASE_DN", "dc=example,dc=com"),
+            ("LDAP_USERNAME", "cn=svc,dc=example,dc=com"),
+            ("LDAP_PASSWORD", "svc-placeholder-pw"),
+            ("LDAP_USER_FILTER", "(&(sAMAccountName={user}))"),
+        ])
+        .with_providers(|providers| {
+            providers.add(LdapServiceProvider::new());
+        })
+        .create();
+    app.boot().await.expect("boot");
+
+    let manager = app.resolve::<LdapManager>().await;
+    assert_eq!(manager.default_name(), "corporate");
+    assert_eq!(manager.connection_names(), vec!["corporate"]);
+
+    let client = app.resolve::<LdapClient>().await;
+    assert_eq!(client.config().base_dn, "dc=example,dc=com");
+    assert_eq!(
+        client.config().bind_dn.as_deref(),
+        Some("cn=svc,dc=example,dc=com")
+    );
+    assert_eq!(client.config().tls_mode, TlsMode::StartTls);
+
+    let authenticator = app.resolve::<LdapAuthenticator>().await;
+    assert_eq!(authenticator.mapping().user_filter, "(&(sAMAccountName={user}))");
+    assert_eq!(authenticator.client().config().base_dn, "dc=example,dc=com");
+
+    // Singletons: resolving again gives the same manager.
+    let again = app.resolve::<LdapManager>().await;
+    assert!(std::ptr::eq(&*manager, &*again));
+}
+
+#[tokio::test]
+async fn the_service_provider_refuses_to_boot_with_a_password_only_configuration() {
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([
+            ("LDAP_HOST", "ldap.example.com"),
+            ("LDAP_PASSWORD", "orphan-placeholder-pw"),
+        ])
+        .with_providers(|providers| {
+            providers.add(LdapServiceProvider::new());
+        })
+        .create();
+    let err = app.boot().await.expect_err("password-only configuration");
+    assert!(!format!("{err:#}").contains("orphan-placeholder-pw"), "{err:#}");
 }

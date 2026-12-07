@@ -226,8 +226,9 @@ function runCase(string $group, array $case): array
             ];
         })(),
 
-        // BookStack\Access\LdapService::buildFilter, verbatim: Ldap::escape() calls
-        // ldap_escape($value, '', 0), which hex-escapes every byte.
+        // A local copy of BookStack\Access\LdapService::buildFilter's logic, using native ext-ldap
+        // (BookStack's own classes are not loaded: they need a full BookStack application).
+        // BookStack's Ldap::escape() calls ldap_escape($value, '', 0), which hex-escapes every byte.
         'bookstack_user_filter' => (static function () use ($case): array {
             $template = (string) $case['template'];
             $user = decodeInput($case);
@@ -239,8 +240,9 @@ function runCase(string $group, array $case): array
             return ['filter' => $rendered];
         })(),
 
-        // 'bookstack' is BookStack\Access\LdapService::extractGroupNamesFromLdapGroupDns
-        // (ldap_explode_dn($dn, 1)[0], array_unique). 'ldaprecord' is the first RDN value per
+        // 'bookstack' mirrors BookStack\Access\LdapService::extractGroupNamesFromLdapGroupDns with
+        // native ext-ldap (ldap_explode_dn($dn, 1)[0], array_unique); BookStack's class is not
+        // loaded. 'ldaprecord' is the first RDN value per
         // LdapRecord's DistinguishedName::name(), de-duplicated in order.
         'bookstack_group_names' => (static function () use ($case): array {
             $bookstack = [];

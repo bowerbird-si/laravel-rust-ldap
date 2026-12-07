@@ -23,12 +23,14 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ### Security
 
-- Enforces RFC 4513 section 5.1.2 empty-password bind guard: rejects empty/whitespace DNs, empty passwords, and NUL bytes before contacting the transport.
+- Enforces RFC 4513 section 5.1.2 empty-password bind guard: rejects empty/whitespace DNs, empty passwords, and NUL bytes before contacting the transport, in `LdapClient` and in `Ldap3Transport::bind`. A bind password without a bind DN (`LDAP_PASSWORD` without `LDAP_USERNAME`) is a configuration error, not an anonymous bind.
 - Defaults to `TlsMode::StartTls` and strict TLS verification via `rustls` (`ring`); referrals are never followed (referral entries are dropped).
-- Enforces single-match user lookups (always 2 entries requested, whatever limit a query sets), failing closed with `LdapError::AmbiguousUser` when more than one entry matches.
+- Enforces single-match user lookups (always 2 entries requested, whatever limit a query sets), failing closed with `LdapError::AmbiguousUser` when more than one entry matches and with `SearchFailed { code: Some(4) }` when the search stopped at `sizeLimitExceeded`. `SearchResponse` (from `LdapTransport::search` and `LdapClient::search_response`) says whether a search completed.
 - An `ldap://` host uses StartTLS in every mode except `TlsMode::Plain`; host entries with user information, paths or queries are rejected without repeating them.
-- A session lock keeps a login's user bind and service-account rebind from interleaving with other operations; a failed rebind closes the connection. The transport replaces a connection after an I/O error or timeout.
+- A session lock owned by the transport (`TransportSession`, shared by every client on it) keeps a login's user bind and service-account rebind from interleaving with other operations; a failed rebind closes the connection, and so does the next operation after a login future dropped between the user bind and the rebind. The transport replaces a connection after an I/O error, a timeout, a malformed message or an overlong result.
+- Searches are streamed under one overall deadline with a client-side entry cap, and entries are decoded without panicking (`LdapError::Protocol`).
+- DN comparison is structural: a multi-valued RDN (`cn=a+uid=b`) never equals a single value holding `+` (`cn=a\+uid\=b`).
 - Recursive group lookups are bounded by depth and by `max_groups` (groups and reads), detect cycles, and skip groups that no longer exist.
 - `DistinguishedNameBuilder` refuses invalid attribute types instead of building a DN with injected components.
 - Threat model in `design/threat-model.md`.
-- Wraps bind passwords in `Zeroizing<String>`, redacts credentials in all `Debug` implementations, and omits secrets from all error messages.
+- Wraps bind passwords in `Zeroizing<String>`, redacts credentials and non-plain host entries in all `Debug` implementations, prints metadata only for `SearchRequest`, `LdapEntry`, `AttributeValue` and `LdapAuthResult`, and omits secrets and the directory's diagnostic text from all error messages (bind and search errors carry the result code and its RFC 4511 name).

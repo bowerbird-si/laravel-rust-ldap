@@ -37,6 +37,9 @@ pub enum TlsMode {
 /// - `follow_referrals` defaults to `false` to prevent referral SSRF and credential leakage.
 /// - `allow_invalid_certs_for_testing` defaults to `false` (strict TLS verification ON).
 /// - `bind_password` is wrapped in [`Zeroizing`] and redacted in [`fmt::Debug`].
+/// - `hosts` are shown in [`fmt::Debug`] only when they are a plain host, `host:port` or
+///   `ldap(s)://host[:port]` (see [`redact_host`]); anything else, such as a URL carrying
+///   `user:password@`, is shown as `[REDACTED]`.
 /// - `default_size_limit` caps searches that set no limit at 1000 entries.
 ///
 /// ```
@@ -50,6 +53,9 @@ pub enum TlsMode {
 /// assert_eq!(config.port, 636);
 /// assert!(!config.follow_referrals);
 /// assert!(!format!("{config:?}").contains("top-secret"));
+///
+/// let leaky = LdapConnectionConfig::new("ldaps://svc:hunter2@ldap.example.com");
+/// assert!(!format!("{leaky:?}").contains("hunter2"));
 /// ```
 #[derive(Clone)]
 pub struct LdapConnectionConfig {
@@ -92,7 +98,7 @@ pub struct LdapConnectionConfig {
 impl fmt::Debug for LdapConnectionConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("LdapConnectionConfig")
-            .field("hosts", &self.hosts)
+            .field("hosts", &RedactedHosts(&self.hosts))
             .field("port", &self.port)
             .field("base_dn", &self.base_dn)
             .field("bind_dn", &self.bind_dn)
@@ -266,6 +272,16 @@ impl LdapConnectionConfig {
             ));
         }
 
+        // A password without a DN would otherwise be dropped and the client would bind
+        // anonymously without saying so.
+        if self.bind_dn.as_deref().is_none_or(|dn| dn.trim().is_empty())
+            && self.bind_password.as_ref().is_some_and(|pwd| !pwd.is_empty())
+        {
+            return Err(LdapError::Configuration(
+                "LDAP bind_password is set but bind_dn is empty".to_owned(),
+            ));
+        }
+
         // Validate every host entry can be resolved into an ldap:// or ldaps:// URL.
         for host in &self.hosts {
             let _ = self.resolve_endpoint(host)?;
@@ -279,8 +295,8 @@ impl LdapConnectionConfig {
     ///
     /// An `ldap://` URL uses StartTLS unless `tls_mode` is [`TlsMode::Plain`], so a
     /// [`TlsMode::Ldaps`] configuration never falls back to plaintext. URLs carrying user
-    /// information, a path, a query or a fragment are rejected, and the error never repeats the
-    /// host entry when it could contain a credential.
+    /// information, a path, a query or a fragment are rejected. Errors name the problem but never
+    /// repeat the host entry, which could contain a credential.
     ///
     /// ```
     /// use laravel_rust_ldap_core::{LdapConnectionConfig, TlsMode};
@@ -322,26 +338,26 @@ impl LdapConnectionConfig {
             (scheme, format!("{scheme}://{trimmed}"), starttls)
         };
 
+        // `url::ParseError` messages are fixed strings and never contain the input.
         let mut parsed = Url::parse(&url_str)
-            .map_err(|err| LdapError::Configuration(format!("invalid LDAP host `{trimmed}`: {err}")))?;
+            .map_err(|err| LdapError::Configuration(format!("invalid LDAP host entry: {err}")))?;
 
         if parsed.scheme() != "ldap" && parsed.scheme() != "ldaps" {
-            return Err(LdapError::Configuration(format!(
-                "unsupported LDAP URL scheme `{}` (expected `ldap` or `ldaps`)",
-                parsed.scheme()
-            )));
+            return Err(LdapError::Configuration(
+                "unsupported LDAP URL scheme (expected `ldap` or `ldaps`)".to_owned(),
+            ));
         }
 
         if parsed.host_str().is_none_or(str::is_empty) {
-            return Err(LdapError::Configuration(format!(
-                "LDAP host `{trimmed}` is missing a hostname"
-            )));
+            return Err(LdapError::Configuration(
+                "LDAP host entry is missing a hostname".to_owned(),
+            ));
         }
 
         if !matches!(parsed.path(), "" | "/") || parsed.query().is_some() || parsed.fragment().is_some() {
-            return Err(LdapError::Configuration(format!(
-                "LDAP host `{trimmed}` must not contain a path, query or fragment"
-            )));
+            return Err(LdapError::Configuration(
+                "LDAP host entry must not contain a path, query or fragment".to_owned(),
+            ));
         }
 
         if parsed.port().is_none() {
@@ -386,5 +402,42 @@ pub fn parse_server_url(server: &str) -> String {
         trimmed.to_owned()
     } else {
         format!("ldap://{trimmed}")
+    }
+}
+
+/// Returns `host` unchanged when it is a plain host name, `host:port`, IP literal or
+/// `ldap(s)://host[:port]`, and `"[REDACTED]"` for anything else (user information, a path, a
+/// query, a fragment, whitespace or control characters), so `Debug` output of an unvalidated
+/// configuration never shows a credential embedded in a host entry.
+///
+/// ```
+/// use laravel_rust_ldap_core::redact_host;
+///
+/// assert_eq!(redact_host("ldaps://ldap.example.com:636"), "ldaps://ldap.example.com:636");
+/// assert_eq!(redact_host("ldap://svc:secret@ldap.example.com"), "[REDACTED]");
+/// assert_eq!(redact_host("ldap://ldap.example.com/?secret"), "[REDACTED]");
+/// ```
+#[must_use]
+pub fn redact_host(host: &str) -> &str {
+    let without_scheme = host
+        .strip_prefix("ldaps://")
+        .or_else(|| host.strip_prefix("ldap://"))
+        .unwrap_or(host);
+    let authority = without_scheme.strip_suffix('/').unwrap_or(without_scheme);
+    let plain = !authority.is_empty()
+        && authority
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'[' | b']'));
+    if plain { host } else { "[REDACTED]" }
+}
+
+/// `Debug` view of a host list through [`redact_host`].
+struct RedactedHosts<'a>(&'a [String]);
+
+impl fmt::Debug for RedactedHosts<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(|h| redact_host(h)))
+            .finish()
     }
 }
