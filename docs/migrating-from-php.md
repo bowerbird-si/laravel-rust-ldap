@@ -1,6 +1,6 @@
 # Migrating from PHP
 
-Map `directorytree/ldaprecord-laravel`, `directorytree/ldaprecord`, and BookStack LDAP calls and environment variables to `laravel-rust-ldap`, and review deliberate differences.
+Map `directorytree/ldaprecord-laravel`, `directorytree/ldaprecord`, and BookStack LDAP calls and env vars to `laravel-rust-ldap`.
 
 ## API mapping
 
@@ -61,3 +61,9 @@ Map `directorytree/ldaprecord-laravel`, `directorytree/ldaprecord`, and BookStac
 - **No referral following:** `Ldap3Transport` never follows LDAP referrals, even with `LDAP_FOLLOW_REFERRALS=true`; referral entries in search responses are dropped to prevent SSRF and bind credential leakage.
 - **No Eloquent model sync, Artisan CLI commands, or Windows SSO middleware:** `laravel-rust-ldap` provides stateless `LdapClient`, `LdapManager`, and `LdapAuthenticator` APIs rather than coupling to a specific database ORM or IIS/Apache `REMOTE_USER` server variables.
 - **Read-and-authenticate scope (no directory write ORM):** `0.1.0` focuses on escaping, DN handling, directory searches, user authentication, and group lookup rather than LDAP `add`/`modify`/`delete` ORM mutations or plaintext password changes.
+
+## Next steps
+
+- Copy Active Directory, OpenLDAP, fluent query, and offline test patterns from the [Cookbook](cookbook.md).
+- Review StartTLS defaults, empty-password guards, and secret hygiene in [Security](security.md).
+- Diagnose `LdapError` variants and directory quirks in [Troubleshooting](troubleshooting.md).

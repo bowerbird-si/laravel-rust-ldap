@@ -1,6 +1,6 @@
 # Security
 
-Review the transport defaults, RFC 4513 empty-password bind guard, filter-injection defenses, and secret handling enforced by `laravel-rust-ldap`, plus application responsibilities.
+Review transport defaults, RFC 4513 empty-password bind guards, filter-injection defenses, and secret handling in `laravel-rust-ldap`.
 
 ## Enforced protections
 
@@ -30,4 +30,9 @@ Review the transport defaults, RFC 4513 empty-password bind guard, filter-inject
 
 ## Reporting vulnerabilities
 
-See the repository [security policy](../SECURITY.md) for how to report a vulnerability privately.
+See the repository [security policy](../SECURITY.md) for how to report a vulnerability privately and [design/threat-model.md](../design/threat-model.md) for the full threat analysis.
+
+## Next steps
+
+- Copy Active Directory, custom CA, and offline test patterns from the [Cookbook](cookbook.md).
+- Diagnose TLS, bind, and lookup errors in [Troubleshooting](troubleshooting.md).

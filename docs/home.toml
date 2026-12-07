@@ -1,0 +1,126 @@
+# The package's home page on oss.bowerbird.si (the docs site reads it at a pinned commit). The docs overview is
+# docs/index.md. Keep the claims in step with the README; every example here is checked against it.
+
+tagline = "Pure-Rust LDAP client, RFC 4515/4514 escaping, directory queries, and Laravel auth adapter."
+lead = "Rust port of directorytree/ldaprecord-laravel v4.0.6 and directorytree/ldaprecord v4.1.3 verified against 100 PHP 8.4 fixtures. Built on pure-Rust ldap3 and rustls (ring) with zero OpenSSL or libldap C dependencies, StartTLS by default, RFC 4513 empty-password guards, and MockTransport testing."
+install = "cargo add laravel-rust-ldap"
+
+[[feature]]
+title = "Pure-Rust StartTLS and LDAPS"
+text = "Connects via `ldap3` and `rustls` (`ring`) with zero `libldap` or OpenSSL linkage. Defaults to mandatory RFC 4511 StartTLS with strict certificate checks, custom CA bundles, and no referral chasing."
+
+[[feature]]
+title = "RFC 4515 / 4514 escaping and DNs"
+text = "Matches PHP `ldap_escape` while also escaping NUL in DN values, parses Distinguished Names with whole-RDN hierarchy checks (`is_descendant_of`), and validates attribute types in `DistinguishedNameBuilder`."
+
+[[feature]]
+title = "Fluent queries and AD GUIDs"
+text = "Compose injection-safe filters with `QueryBuilder` (`where_equals`, `or_group`, `where_member_of` nested, `compile()` vs PHP `compile_hex()`) and convert Active Directory `Guid` binary UUIDs."
+
+[[feature]]
+title = "Fail-closed auth and group sync"
+text = "`LdapAuthenticator` rejects empty or NUL credentials before I/O, fails closed on `AmbiguousUser`, rebinds the service account under a session lock, and resolves bounded recursive or reverse groups."
+
+[[feature]]
+title = "Laravel for Rust 0.2 adapter"
+text = "Register `LdapServiceProvider` to load both `ldaprecord-laravel` and BookStack `LDAP_*` variables, validate config at boot, and inject singleton `LdapManager`, `LdapClient`, and `LdapAuthenticator`."
+
+[[feature]]
+title = "Secret hygiene and MockTransport"
+text = "Zeroizes bind passwords, redacts PII and secrets in `Debug`, strips server diagnostics from errors, and ships `MockTransport` for deterministic offline unit and integration tests."
+
+[[example]]
+title = "Escape filters, parse DNs, and build queries"
+text = "Defend against RFC 4515 filter injection, inspect Distinguished Names, and compile readable or PHP-identical hex filters."
+lang = "rust"
+code = '''
+use laravel_rust_ldap::{DistinguishedName, QueryBuilder, escape_filter_value};
+
+let safe = escape_filter_value("alice)(|(uid=*");
+assert_eq!(safe, r"alice\29\28|\28uid=\2a");
+
+let dn = DistinguishedName::parse(r"cn=Doe\, Alice,ou=Users,dc=example,dc=com")?;
+assert_eq!(dn.first_value(), Some("Doe, Alice"));
+
+let filter = QueryBuilder::new()
+    .where_equals("objectclass", "person")
+    .or_group(|q| q.where_equals("uid", "alice").where_equals("cn", "Alice Doe"))
+    .compile();
+assert_eq!(filter, "(&(objectclass=person)(|(uid=alice)(cn=Alice Doe)))");
+'''
+
+[[example]]
+title = "Authenticate users and sync groups offline"
+text = "Run user lookup, bind verification, service rebind, and decoded `memberOf` group resolution with `LdapAuthenticator` and `MockTransport`."
+lang = "rust"
+code = """
+use std::sync::Arc;
+use laravel_rust_ldap::{
+    GroupQueryOptions, LdapAuthenticator, LdapClient, LdapConnectionConfig, LdapEntry,
+    LdapUserMapping, MockTransport,
+};
+
+let user_dn = "cn=Alice Doe,ou=Users,dc=example,dc=com";
+let group_dn = "cn=Engineering,ou=Groups,dc=example,dc=com";
+let entry = LdapEntry::new(user_dn)
+    .with_attr("uid", ["alice"])
+    .with_attr("cn", ["Alice Doe"])
+    .with_attr("memberOf", [group_dn]);
+
+let transport = Arc::new(
+    MockTransport::new()
+        .with_credential("cn=svc,dc=example,dc=com", "svc-demo")
+        .with_credential(user_dn, "alice-demo")
+        .with_search_result("(&(uid=alice))", vec![entry])
+        .with_entry(LdapEntry::new(group_dn)),
+);
+
+let cfg = LdapConnectionConfig::new("ldap.example.com")
+    .with_base_dn("dc=example,dc=com")
+    .with_bind_credentials("cn=svc,dc=example,dc=com", "svc-demo");
+let client = LdapClient::with_transport(cfg, transport)?;
+let mapping = LdapUserMapping {
+    sync_groups: true,
+    group_options: GroupQueryOptions::member_of("memberOf", true),
+    ..LdapUserMapping::default()
+};
+
+let auth = LdapAuthenticator::new(client, mapping);
+let result = auth.attempt("alice", "alice-demo").await?.expect("authenticated");
+assert_eq!(result.groups, vec!["Engineering"]);
+"""
+
+[[example]]
+title = "Laravel for Rust service provider"
+text = "Register `LdapServiceProvider` once to discover `LDAP_*` env variables, validate config on boot, and resolve container singletons."
+lang = "rust"
+code = """
+use laravel::foundation::Application;
+use laravel_rust_ldap::{LdapAuthenticator, LdapServiceProvider};
+
+let app = Application::configure()
+    .with_providers(|providers| {
+        providers.add(LdapServiceProvider::new());
+    })
+    .create();
+
+app.boot().await?;
+let _auth = app.resolve::<LdapAuthenticator>().await;
+"""
+
+[[example]]
+title = "Active Directory binary objectGUID"
+text = "Decode 16-byte mixed-endian Active Directory `objectGUID` attributes into canonical UUID strings and RFC 4515 filter hex."
+lang = "rust"
+code = '''
+use laravel_rust_ldap::Guid;
+
+let bytes = [
+    0x27, 0x01, 0x2b, 0x2f, 0x56, 0xb4, 0xc8, 0x45,
+    0xb8, 0xe3, 0x25, 0xc8, 0x9e, 0x4a, 0x1f, 0x90,
+];
+let guid = Guid::from_bytes(&bytes)?;
+let filter_hex = guid.to_encoded_hex();
+assert_eq!(guid.to_bytes(), bytes);
+assert!(filter_hex.starts_with(r"\27\01\2b\2f"));
+'''
