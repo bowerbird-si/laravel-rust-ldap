@@ -1,0 +1,13 @@
+{
+    "name": "bowerbird-si/laravel-rust-ldap-conformance",
+    "description": "The PHP oracle for laravel-rust-ldap's conformance fixtures.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.4",
+        "directorytree/ldaprecord-laravel": "v4.0.6"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}
