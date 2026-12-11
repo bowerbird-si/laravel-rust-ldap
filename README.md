@@ -12,7 +12,7 @@ Built with pure-Rust TLS (`ldap3` + `rustls` `ring`, zero OpenSSL or `libldap` C
 
 ```toml
 [dependencies]
-laravel-rust-ldap = "0.1"
+laravel-rust-ldap = "0.2"
 ```
 
 ```rust
@@ -100,7 +100,7 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 - **Referrals are never followed**, and searches without a limit get a default size limit of 1000.
 - **No directory diagnostics in errors:** bind and search errors carry the LDAP result code and its RFC 4511 name, never the server's diagnostic text.
 - **Decoded group names:** group names are the decoded first RDN value (`Engineering, Core`), where BookStack keeps `ldap_explode_dn`'s escaped spelling (`Engineering\2C Core`).
-- **No Eloquent sync, Artisan CLI, Windows SSO, or directory write ORM:** `0.1.0` provides stateless pure-Rust escaping, DN parsing, queries, authentication, and group resolution without coupling to database ORMs or C SASL/Kerberos libraries.
+- **No Eloquent sync, Artisan CLI, Windows SSO, or directory write ORM:** `0.2.0` provides stateless pure-Rust escaping, DN parsing, queries, authentication, and group resolution without coupling to database ORMs or C SASL/Kerberos libraries.
 
 ## Installation and configuration
 
@@ -112,7 +112,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-ldap/blob/main/docs
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
 | `laravel-rust-ldap-core` | none | — | — | 1.99 |
-| `laravel-rust-ldap` | `laravel-rust` 0.2 | 0.2.0 | 0.2.0 | 1.99 |
+| `laravel-rust-ldap` | `laravel-rust` 0.3 | 0.3.0 | 0.3.0 | 1.99 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->

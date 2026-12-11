@@ -6,7 +6,7 @@ Install `laravel-rust-ldap`, configure `LDAP_*` environment variables, run an of
 
 | Crate | Framework dependency | Use when |
 | --- | --- | --- |
-| `laravel-rust-ldap` | `laravel-rust` 0.2 | Integrating LDAP login, named connections, and group sync into a Laravel for Rust app. |
+| `laravel-rust-ldap` | `laravel-rust` 0.3 | Integrating LDAP login, named connections, and group sync into a Laravel for Rust app. |
 | `laravel-rust-ldap-core` | none | Using pure-Rust LDAP searches, escaping, DN parsing, and GUIDs in a standalone service or CLI. |
 
 Both crates enforce `#![forbid(unsafe_code)]` and run TLS in pure Rust via `ldap3` + `rustls` (`ring`) with zero system `libldap` or OpenSSL libraries.
@@ -16,21 +16,21 @@ Both crates enforce `#![forbid(unsafe_code)]` and run TLS in pure Rust via `ldap
 Add the Laravel adapter from crates.io:
 
 ```sh
-cargo add laravel-rust-ldap
+cargo add laravel-rust-ldap@0.2
 ```
 
 Or add it to `Cargo.toml`:
 
 ```toml
 [dependencies]
-laravel-rust-ldap = "0.1"
+laravel-rust-ldap = "0.2"
 ```
 
 If you only need the framework-free client, escaping, DN parser, and query builder:
 
 ```toml
 [dependencies]
-laravel-rust-ldap-core = "0.1"
+laravel-rust-ldap-core = "0.2"
 ```
 
 ## Quick example

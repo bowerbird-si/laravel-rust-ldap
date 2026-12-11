@@ -3,7 +3,7 @@
 
 tagline = "Pure-Rust LDAP client, RFC 4515/4514 escaping, directory queries, and Laravel auth adapter."
 lead = "Rust port of directorytree/ldaprecord-laravel v4.0.6 and directorytree/ldaprecord v4.1.3 verified against 100 PHP 8.4 fixtures. Built on pure-Rust ldap3 and rustls (ring) with zero OpenSSL or libldap C dependencies, StartTLS by default, RFC 4513 empty-password guards, and MockTransport testing."
-install = "cargo add laravel-rust-ldap"
+install = "cargo add laravel-rust-ldap@0.2"
 
 [[feature]]
 title = "Pure-Rust StartTLS and LDAPS"
@@ -22,7 +22,7 @@ title = "Fail-closed auth and group sync"
 text = "`LdapAuthenticator` rejects empty or NUL credentials before I/O, fails closed on `AmbiguousUser`, rebinds the service account under a session lock, and resolves bounded recursive or reverse groups."
 
 [[feature]]
-title = "Laravel for Rust 0.2 adapter"
+title = "Laravel for Rust 0.3 adapter"
 text = "Register `LdapServiceProvider` to load both `ldaprecord-laravel` and BookStack `LDAP_*` variables, validate config at boot, and inject singleton `LdapManager`, `LdapClient`, and `LdapAuthenticator`."
 
 [[feature]]

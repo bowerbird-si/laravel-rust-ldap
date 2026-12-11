@@ -2,7 +2,7 @@
 
 Rust port of `directorytree/ldaprecord-laravel` v4.0.6: pure-Rust LDAP client, RFC 4515/4514 escaping, DN parsing, queries, and auth.
 
-`laravel-rust-ldap-core` provides the framework-free LDAP client (`ldap3` + `rustls` `ring`, zero OpenSSL or `libldap`), escaping, DN parser, query builder, AD GUIDs, and `MockTransport`. `laravel-rust-ldap` adds `LdapConfig`, `LdapManager`, `LdapAuthenticator`, and `LdapServiceProvider` for Laravel for Rust `0.2`, verified against 100 PHP 8.4 fixtures.
+`laravel-rust-ldap-core` provides the framework-free LDAP client (`ldap3` + `rustls` `ring`, zero OpenSSL or `libldap`), escaping, DN parser, query builder, AD GUIDs, and `MockTransport`. `laravel-rust-ldap` adds `LdapConfig`, `LdapManager`, `LdapAuthenticator`, and `LdapServiceProvider` for Laravel for Rust `0.3`, verified against 100 PHP 8.4 fixtures.
 
 Community package, not affiliated with Laravel.
 

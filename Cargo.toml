@@ -4,7 +4,7 @@ members = ["crates/core", "crates/laravel-rust-ldap"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -13,8 +13,8 @@ homepage = "https://oss.bowerbird.si/ldap/"
 authors = ["Bowerbird SI"]
 
 [workspace.dependencies]
-laravel-rust = { version = "0.2", default-features = false }
-laravel-rust-ldap-core = { version = "0.1.0", path = "crates/core" }
+laravel-rust = { version = "0.3", default-features = false }
+laravel-rust-ldap-core = { version = "0.2.0", path = "crates/core" }
 ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"

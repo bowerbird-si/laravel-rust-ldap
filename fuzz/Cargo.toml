@@ -11,7 +11,7 @@ cargo-fuzz = true
 members = ["."]
 
 [dependencies]
-laravel-rust = { version = "0.2", default-features = false }
+laravel-rust = { version = "0.3", default-features = false }
 laravel-rust-ldap = { path = "../crates/laravel-rust-ldap" }
 laravel-rust-ldap-core = { path = "../crates/core" }
 libfuzzer-sys = "0.4"

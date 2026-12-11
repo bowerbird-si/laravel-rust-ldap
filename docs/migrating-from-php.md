@@ -60,7 +60,7 @@ Map `directorytree/ldaprecord-laravel`, `directorytree/ldaprecord`, and BookStac
 - **Fail-closed single-match user lookup:** BookStack's `LdapService::getUserWithAttributes` takes `$users[0]` when a filter matches multiple entries. `LdapClient::find_user`, `find_user_by_filter`, `authenticate_user`, and `authenticate_query` return `Err(LdapError::AmbiguousUser { count })` whenever more than one directory entry matches, and `Err(LdapError::SearchFailed { code: Some(4), .. })` when the search stopped at `sizeLimitExceeded` before completing.
 - **No referral following:** `Ldap3Transport` never follows LDAP referrals, even with `LDAP_FOLLOW_REFERRALS=true`; referral entries in search responses are dropped to prevent SSRF and bind credential leakage.
 - **No Eloquent model sync, Artisan CLI commands, or Windows SSO middleware:** `laravel-rust-ldap` provides stateless `LdapClient`, `LdapManager`, and `LdapAuthenticator` APIs rather than coupling to a specific database ORM or IIS/Apache `REMOTE_USER` server variables.
-- **Read-and-authenticate scope (no directory write ORM):** `0.1.0` focuses on escaping, DN handling, directory searches, user authentication, and group lookup rather than LDAP `add`/`modify`/`delete` ORM mutations or plaintext password changes.
+- **Read-and-authenticate scope (no directory write ORM):** `0.2.0` focuses on escaping, DN handling, directory searches, user authentication, and group lookup rather than LDAP `add`/`modify`/`delete` ORM mutations or plaintext password changes.
 
 ## Next steps
 
