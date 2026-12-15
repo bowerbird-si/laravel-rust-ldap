@@ -120,6 +120,9 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-ldap/blob/main/docs
 <!-- /kit:counts -->
 
 <!-- kit:related -->
+## Related packages
+
+- [`laravel-go-ldap`](https://github.com/bowerbird-si/laravel-go-ldap): the Go version of this package.
 <!-- /kit:related -->
 
 ## Contributing
