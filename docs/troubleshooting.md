@@ -25,7 +25,7 @@ Diagnose `LdapError` variants, StartTLS and custom CA failures, password-only co
 
 ### Connection fails immediately against a local plaintext `ldap://` directory
 
-- **Cause:** Unlike PHP LdapRecord (which defaults to plaintext), `laravel-rust-ldap` defaults to `TlsMode::StartTls` (`LDAP_STARTTLS=true`) and never falls back to plaintext if StartTLS fails.
+- **Cause:** `laravel-rust-ldap` defaults to `TlsMode::StartTls` (`LDAP_STARTTLS=true`) and never falls back to plaintext if StartTLS fails.
 - **Fix:** Enable StartTLS or LDAPS (`LDAP_SSL=true`, port `636`) in staging and production. For an isolated local test container that does not speak TLS, disable StartTLS explicitly:
 
 ```dotenv

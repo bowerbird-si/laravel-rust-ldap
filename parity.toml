@@ -218,7 +218,7 @@ id = "connection-config-tls-and-referrals"
 upstream = "Configuration\\DomainConfiguration and config/ldap.php"
 status = "diverged"
 core = true
-reason = "Defaults to `TlsMode::StartTls` (instead of plaintext `ldap://`) and uses StartTLS for any `ldap://` host unless `TlsMode::Plain`, uses pure-Rust `ldap3` + `rustls` (`ring`) with strict certificate verification on by default and no C `libldap` or OpenSSL dependency, never follows referrals (`follow_referrals` is accepted but inert), rejects host URLs with credentials or paths (and never shows them in `Debug` or errors), rejects a bind password without a bind DN instead of binding anonymously, sends a default size limit of 1000, and bounds each search by one overall deadline and a client-side entry count."
+reason = "Defaults to `TlsMode::StartTls` and uses StartTLS for any `ldap://` host unless `TlsMode::Plain` is configured, uses pure-Rust `ldap3` + `rustls` (`ring`) with strict certificate verification on by default and no C `libldap` or OpenSSL dependency, never follows referrals (`follow_referrals` is accepted but inert), rejects host URLs with credentials or paths (and never shows them in `Debug` or errors), rejects a bind password without a bind DN, sends a default size limit of 1000, and bounds each search by one overall deadline and a client-side entry count."
 tests = [
   "crates/core/tests/client_and_security.rs::config_security_defaults_validation_and_secret_redaction",
   "crates/laravel-rust-ldap/tests/adapter.rs::ldap_config_reads_ldaprecord_env_vars_and_redacts_password",

@@ -92,7 +92,7 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 ## Differences from PHP
 
-- **StartTLS by default:** `LdapConnectionConfig` defaults to `TlsMode::StartTls` (mandatory RFC 4511 StartTLS before any bind) with strict `rustls` certificate verification and `follow_referrals = false`, whereas PHP `DomainConfiguration` defaults to plaintext `ldap://`.
+- **StartTLS by default:** `LdapConnectionConfig` defaults to `TlsMode::StartTls` (mandatory RFC 4511 StartTLS before any bind) with strict `rustls` certificate verification and `follow_referrals = false`; set `TlsMode::Plain` (`LDAP_STARTTLS=false`) to allow plaintext `ldap://` connections.
 - **Readable RFC 4515 query compilation:** `QueryBuilder::compile()` and `render_user_filter` escape only RFC 4515 special characters instead of hex-encoding every byte. `QueryBuilder::compile_hex()` and `render_user_filter_hex` give byte-for-byte `LdapRecord\Query\Builder::getQuery()` and BookStack `buildFilter` output.
 - **RFC 4514 NUL escaping:** `escape_dn_value` escapes NUL as `\00`; PHP's `ldap_escape(..., LDAP_ESCAPE_DN)` copies it raw. Otherwise escaping matches PHP's ext-ldap byte for byte.
 - **Stricter DN handling:** `is_descendant_of` compares whole RDNs (PHP's string suffix match says `ou=Users,…` is inside `u=Users,…`), a multi-valued RDN never equals a single value holding `+`, and `DistinguishedNameBuilder` refuses invalid attribute types.

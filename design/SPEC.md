@@ -43,5 +43,5 @@
 - Eloquent database synchronization commands, model hydration, and Artisan CLI commands are omitted in favor of stateless `LdapClient` and `LdapAuthenticator` APIs that callers integrate with their own user store.
 - Windows Kerberos/NTLM SSO middleware (`WindowsAuthenticate`) and SASL binds are not included in `0.1.0`.
 - `allow_insecure_password_changes` and directory write/mutation ORM methods (`create`, `save`, `delete`, password modification) are outside the read-and-authenticate scope of `0.1.0`.
-- `LdapRecord` defaults to plaintext `ldap://` without TLS; `laravel-rust-ldap` defaults to `TlsMode::StartTls`.
+- `laravel-rust-ldap` defaults to `TlsMode::StartTls` (`LDAP_STARTTLS=true`).
 - `LdapRecord\Query\Builder::getQuery()` hex-encodes every byte of predicate values; `QueryBuilder::compile()` defaults to minimal RFC 4515 escaping while `QueryBuilder::compile_hex()` preserves byte-for-byte PHP output.

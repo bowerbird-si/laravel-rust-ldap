@@ -1888,7 +1888,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-ldap"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "laravel-rust",
  "laravel-rust-ldap-core",
@@ -1897,7 +1897,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-ldap-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ldap3",
  "rustls",
