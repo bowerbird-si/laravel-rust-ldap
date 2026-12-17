@@ -12,7 +12,7 @@ Built with pure-Rust TLS (`ldap3` + `rustls` `ring`, zero OpenSSL or `libldap` C
 
 ```toml
 [dependencies]
-laravel-rust-ldap = "0.2"
+laravel-rust-ldap = "0.3"
 ```
 
 ```rust
@@ -112,7 +112,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-ldap/blob/main/docs
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
 | `laravel-rust-ldap-core` | none | — | — | 1.99 |
-| `laravel-rust-ldap` | `laravel-rust` 0.3 | 0.3.0 | 0.3.0 | 1.99 |
+| `laravel-rust-ldap` | `laravel-rust` 0.4 | 0.4.0 | 0.4.0 | 1.99 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->

@@ -6,6 +6,36 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
+Requires `laravel-rust` 0.4 (was 0.3).
+
+### Changed
+
+- **Breaking:** requires `laravel-rust` 0.4 (was 0.3).
+
+### Migration from 0.2
+
+Update your dependencies in `Cargo.toml`.
+
+Before:
+
+```toml
+[dependencies]
+laravel-rust = "0.3"
+laravel-rust-ldap = "0.2"
+```
+
+After:
+
+```toml
+[dependencies]
+laravel-rust = "0.4"
+laravel-rust-ldap = "0.3"
+```
+
+If you use only `laravel-rust-ldap-core`, update it to `"0.3"`. The core crate remains independent of Laravel.
+
 ## [0.2.1] - 2026-12-16
 
 ### Changed
