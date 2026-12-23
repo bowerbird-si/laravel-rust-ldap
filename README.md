@@ -1,7 +1,7 @@
 # laravel-rust-ldap
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-ldap/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-ldap/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![crates.io](https://img.shields.io/crates/v/laravel-rust-ldap?style=flat&logo=rust&label=crates.io)](https://crates.io/crates/laravel-rust-ldap) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-ldap?style=flat&logo=docsdotrs&label=docs.rs)](https://docs.rs/laravel-rust-ldap) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20100%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-ldap/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-ldap/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![crates.io](https://img.shields.io/crates/v/laravel-rust-ldap?style=flat&logo=rust&label=crates.io)](https://crates.io/crates/laravel-rust-ldap) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-ldap?style=flat&logo=docsdotrs&label=docs.rs)](https://docs.rs/laravel-rust-ldap) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20100%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE) [![Discord](https://img.shields.io/badge/community-Discord-5865F2?style=flat&logo=discord)](https://bowerbird.si/community)
 <!-- /kit:badges -->
 
 Rust port of [`directorytree/ldaprecord-laravel`](https://github.com/DirectoryTree/LdapRecord-Laravel): pure-Rust LDAP client, RFC 4515/4514 escaping, directory queries, and Laravel auth adapter.
@@ -12,7 +12,7 @@ Built with pure-Rust TLS (`ldap3` + `rustls` `ring`, zero OpenSSL or `libldap` C
 
 ```toml
 [dependencies]
-laravel-rust-ldap = "0.3"
+laravel-rust-ldap = "0.4"
 ```
 
 ```rust
@@ -112,7 +112,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-ldap/blob/main/docs
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
 | `laravel-rust-ldap-core` | none | — | — | 1.99 |
-| `laravel-rust-ldap` | `laravel-rust` 0.4 | 0.4.0 | 0.4.0 | 1.99 |
+| `laravel-rust-ldap` | `laravel-rust` 0.5 | 0.5.0 | 0.5.0 | 1.99 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
