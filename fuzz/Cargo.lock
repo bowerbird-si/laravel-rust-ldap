@@ -1940,7 +1940,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-ldap"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "laravel-rust",
  "laravel-rust-ldap-core",
@@ -1949,7 +1949,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-ldap-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ldap3",
  "rustls",

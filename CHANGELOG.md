@@ -6,6 +6,8 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
 ### Changed
 
 - **Breaking:** Group lookups follow Active Directory ranges under one timeout. Check `ResolvedGroups.truncated` and `LdapAuthResult.groups_truncated` before using a partial list. Add these fields to struct literals.
