@@ -67,6 +67,8 @@ pub struct LdapAuthResult {
     pub groups: Vec<String>,
     /// Resolved group Distinguished Names when `sync_groups` is enabled.
     pub group_dns: Vec<String>,
+    /// True when synchronized group membership is incomplete.
+    pub groups_truncated: bool,
     /// Raw avatar / thumbnail bytes when `thumbnail_attribute` is configured and present.
     pub thumbnail: Option<Vec<u8>>,
 }
@@ -195,14 +197,14 @@ impl LdapAuthenticator {
             entry.get_binary_first(clean).map(ToOwned::to_owned)
         });
 
-        let (groups, group_dns) = if self.mapping.sync_groups {
+        let (groups, group_dns, groups_truncated) = if self.mapping.sync_groups {
             let resolved = self
                 .client
                 .user_groups(&entry, &self.mapping.group_options)
                 .await?;
-            (resolved.names, resolved.dns)
+            (resolved.names, resolved.dns, resolved.truncated)
         } else {
-            (Vec::new(), Vec::new())
+            (Vec::new(), Vec::new(), false)
         };
 
         Ok(LdapAuthResult {
@@ -213,6 +215,7 @@ impl LdapAuthenticator {
             email,
             groups,
             group_dns,
+            groups_truncated,
             thumbnail,
         })
     }

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crate::config::LdapConnectionConfig;
 use crate::dn::DistinguishedName;
-use crate::entry::LdapEntry;
+use crate::entry::{AttributeValue, LdapEntry};
 use crate::error::{LdapError, Result};
 use crate::escape::{render_user_filter, validate_filter_syntax};
 use crate::filter::{QueryBuilder, SearchScope};
@@ -109,6 +109,99 @@ pub struct ResolvedGroups {
     pub dns: Vec<String>,
     /// Unique human-readable group names (first RDN value / `cn`) in discovery order.
     pub names: Vec<String>,
+    /// True if the directory or a traversal limit left memberships unresolved.
+    pub truncated: bool,
+}
+
+struct Memberships {
+    seen: BTreeSet<String>,
+    dns: Vec<String>,
+    queue: VecDeque<(String, usize)>,
+    max: usize,
+    pages_left: usize,
+    values_left: usize,
+    truncated: bool,
+}
+
+impl Memberships {
+    fn include(&mut self, values: &[AttributeValue], depth: usize) {
+        for value in values {
+            if self.values_left == 0 {
+                self.truncated = true;
+                break;
+            }
+            self.values_left -= 1;
+            let Some((dn, key)) = value
+                .as_str()
+                .and_then(|dn| group_dn_key(dn).map(|key| (dn, key)))
+            else {
+                self.truncated = true;
+                continue;
+            };
+            if !self.seen.insert(key) {
+                continue;
+            }
+            if self.dns.len() == self.max {
+                self.truncated = true;
+                break;
+            }
+            self.dns.push(dn.to_owned());
+            self.queue.push_back((dn.to_owned(), depth));
+        }
+    }
+
+    async fn collect(
+        &mut self,
+        client: &LdapClient,
+        first: &LdapEntry,
+        attribute: &str,
+        depth: usize,
+    ) -> Result<()> {
+        if let Some(values) = first.attributes().get(attribute) {
+            self.include(values, depth);
+        }
+        let prefix = format!("{attribute};range=");
+        let mut expected = 0;
+        let mut page;
+        let mut entry = first;
+        loop {
+            let mut ranges = entry.attributes().iter().filter(|(k, _)| k.starts_with(&prefix));
+            let Some((key, values)) = ranges.next() else {
+                self.truncated |= expected != 0;
+                break;
+            };
+            let Some(end) = key.strip_prefix(&format!("{prefix}{expected}-")) else {
+                self.truncated = true;
+                break;
+            };
+            if values.is_empty() || ranges.next().is_some() {
+                self.truncated = true;
+                break;
+            }
+            self.include(values, depth);
+            if end == "*" {
+                break;
+            }
+            expected += values.len();
+            if end != (expected - 1).to_string()
+                || self.dns.len() == self.max
+                || self.pages_left == 0
+                || self.values_left == 0
+            {
+                self.truncated = true;
+                break;
+            }
+            self.pages_left -= 1;
+            let request = format!("{prefix}{expected}-*");
+            let Some(next) = client.group_read(first.dn(), &request).await? else {
+                self.truncated = true;
+                break;
+            };
+            page = next;
+            entry = &page;
+        }
+        Ok(())
+    }
 }
 
 /// High-level async LDAP client combining configuration, transport, safe query building,
@@ -342,12 +435,32 @@ impl LdapClient {
     ///
     /// `MemberOf` traversal visits each group DN once (compared after RFC 4514 normalization),
     /// stops at `max_depth` levels and at [`GroupQueryOptions::max_groups`] groups, so it sends at
-    /// most `max_groups` reads. A group that no longer exists, or that the directory answers with
+    /// most `max_groups` initial reads plus `max_groups` range continuations. A group that no longer exists, or that the directory answers with
     /// a referral, is kept in the result but not traversed (BookStack does the same); other
     /// errors are returned. Group DNs containing a NUL byte are skipped.
     ///
     /// Mirrors BookStack's `LdapService::getUserGroups` and `LdapRecord`'s `groups()` relation.
     pub async fn user_groups(&self, user: &LdapEntry, options: &GroupQueryOptions) -> Result<ResolvedGroups> {
+        tokio::time::timeout(self.config.timeout, self.resolve_groups(user, options))
+            .await
+            .map_err(|_| LdapError::Timeout)?
+    }
+
+    async fn group_read(&self, dn: &str, attribute: &str) -> Result<Option<LdapEntry>> {
+        match self
+            .read_response_locked(dn, &[attribute])
+            .await
+            .and_then(single_match)
+        {
+            Err(LdapError::SearchFailed {
+                code: Some(32 | 10 | 4),
+                ..
+            }) => Ok(None),
+            result => result,
+        }
+    }
+
+    async fn resolve_groups(&self, user: &LdapEntry, options: &GroupQueryOptions) -> Result<ResolvedGroups> {
         let max_groups = if options.max_groups == 0 {
             256
         } else {
@@ -360,61 +473,35 @@ impl LdapClient {
                 recursive,
                 max_depth,
             } => {
-                let mut seen_normalized = BTreeSet::new();
-                let mut discovered_dns = Vec::new();
-                let mut queue: VecDeque<(String, usize)> = VecDeque::new();
-
-                for raw_dn in user.get_all(attribute) {
-                    if discovered_dns.len() >= max_groups {
-                        break;
-                    }
-                    let Some(norm) = group_dn_key(raw_dn) else {
-                        continue;
-                    };
-                    if seen_normalized.insert(norm) {
-                        discovered_dns.push(raw_dn.to_owned());
-                        if *recursive {
-                            queue.push_back((raw_dn.to_owned(), 0));
-                        }
-                    }
-                }
-
+                let _session = self.session().await?;
+                let attribute = attribute.to_ascii_lowercase();
+                let mut groups = Memberships {
+                    seen: BTreeSet::new(),
+                    dns: Vec::new(),
+                    queue: VecDeque::new(),
+                    max: max_groups,
+                    pages_left: max_groups,
+                    values_left: max_groups.saturating_mul(16).max(4096),
+                    truncated: false,
+                };
+                groups.collect(self, user, &attribute, 0).await?;
                 if *recursive {
-                    let _session = self.session().await?;
-                    while let Some((group_dn, depth)) = queue.pop_front() {
-                        if depth >= *max_depth || discovered_dns.len() >= max_groups {
+                    while let Some((dn, depth)) = groups.queue.pop_front() {
+                        if depth >= *max_depth {
+                            groups.truncated = true;
                             continue;
                         }
-                        let group_entry = match self.read_locked(&group_dn, &[attribute]).await {
-                            Ok(entry) => entry,
-                            // 32 noSuchObject, 10 referral: a dangling or out-of-directory group.
-                            Err(LdapError::SearchFailed {
-                                code: Some(32 | 10), ..
-                            }) => None,
-                            Err(other) => return Err(other),
-                        };
-                        let Some(group_entry) = group_entry else {
-                            continue;
-                        };
-                        for parent_dn in group_entry.get_all(attribute) {
-                            if discovered_dns.len() >= max_groups {
-                                break;
-                            }
-                            let Some(norm) = group_dn_key(parent_dn) else {
-                                continue;
-                            };
-                            if seen_normalized.insert(norm) {
-                                discovered_dns.push(parent_dn.to_owned());
-                                queue.push_back((parent_dn.to_owned(), depth + 1));
-                            }
+                        if let Some(entry) = self.group_read(&dn, &attribute).await? {
+                            groups.collect(self, &entry, &attribute, depth + 1).await?;
+                        } else {
+                            groups.truncated = true;
                         }
                     }
                 }
-
-                let names = extract_group_names(&discovered_dns);
                 Ok(ResolvedGroups {
-                    dns: discovered_dns,
-                    names,
+                    names: extract_group_names(&groups.dns),
+                    dns: groups.dns,
+                    truncated: groups.truncated,
                 })
             }
 
@@ -445,7 +532,9 @@ impl LdapClient {
                     query = query.base_dn(base.clone());
                 }
 
-                let entries = self.search(&query).await?;
+                let response = self.search_response(&query).await?;
+                let entries = response.entries;
+                let truncated = response.size_limit_exceeded || entries.len() > max_groups;
                 let mut dns = Vec::with_capacity(entries.len());
                 let mut names = Vec::with_capacity(entries.len());
                 let mut seen_names = BTreeSet::new();
@@ -463,7 +552,11 @@ impl LdapClient {
                     }
                 }
 
-                Ok(ResolvedGroups { dns, names })
+                Ok(ResolvedGroups {
+                    dns,
+                    names,
+                    truncated,
+                })
             }
         }
     }
@@ -516,6 +609,10 @@ impl LdapClient {
     }
 
     async fn read_locked(&self, dn: &str, attributes: &[&str]) -> Result<Option<LdapEntry>> {
+        Ok(self.read_response_locked(dn, attributes).await?.entries.pop())
+    }
+
+    async fn read_response_locked(&self, dn: &str, attributes: &[&str]) -> Result<SearchResponse> {
         if dn.trim().is_empty() || dn.contains('\0') {
             return Err(LdapError::InvalidDn(
                 "read DN must be non-empty and contain no NUL bytes".to_owned(),
@@ -533,8 +630,7 @@ impl LdapClient {
             attributes: attrs,
             size_limit: Some(1),
         };
-        let mut response = self.search_raw_locked(&req).await?;
-        Ok(response.entries.pop())
+        self.search_raw_locked(&req).await
     }
 
     async fn authenticate_entry_locked(

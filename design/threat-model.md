@@ -223,7 +223,7 @@ code that stops each one, and what remains the application's job. Paths are rela
 - **Mitigation:** `user_groups` (`MemberOf`) is breadth-first with a visited set of normalized DNs
   (cycle detection), a depth limit (`max_depth`, default 8) and a cap on discovered groups
   (`max_groups`, default 256, also applied to the user's own `memberOf` list). Each discovered group
-  is read at most once, so a lookup sends at most `max_groups` queries. Group DNs with a NUL byte
+  has one initial read. At most `max_groups` additional range reads share the same deadline. Group DNs with a NUL byte
   or that do not parse are skipped. `ReverseSearch` sends one search with a size limit of
   `max_groups`.
 - **Tests:** `tests/client_and_security.rs::member_of_recursive_groups_handles_cycles_and_extracts_names`,

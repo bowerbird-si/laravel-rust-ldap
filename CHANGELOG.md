@@ -6,6 +6,24 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** Group lookups follow Active Directory ranges under one timeout. Check `ResolvedGroups.truncated` and `LdapAuthResult.groups_truncated` before using a partial list. Add these fields to struct literals.
+
+### Migration from 0.5
+
+Before:
+
+```rust
+let groups = ResolvedGroups { dns, names };
+```
+
+After, for a known complete list:
+
+```rust
+let groups = ResolvedGroups { dns, names, truncated: false };
+```
+
 ## [0.5.0] - 2026-12-27
 
 Requires `laravel-rust` 0.7 (was 0.5).

@@ -411,3 +411,29 @@ async fn whitespace_only_username_is_rejected_before_the_transport() {
     ));
     assert!(transport.log().is_empty());
 }
+
+#[tokio::test]
+async fn membership_ranges_require_contiguous_pages() {
+    let user = LdapEntry::new(USER_DN).with_attr("memberOf;range=0-0", ["cn=A,dc=example"]);
+    for (range, values, max, count, reads, truncated) in [
+        ("1-*", vec!["cn=B,dc=example"], 2, 2, 1, false),
+        ("1-*", vec!["cn=A,dc=example"], 2, 1, 1, false),
+        ("0-0", vec!["cn=B,dc=example"], 3, 1, 1, true),
+        ("1-*", vec![], 3, 1, 1, true),
+        ("1-1", vec!["cn=B,dc=example"], 3, 2, 2, true),
+        ("2-*", vec!["cn=B,dc=example"], 3, 1, 1, true),
+        ("1-*", vec!["cn=B,dc=example"], 1, 1, 0, true),
+    ] {
+        let page = LdapEntry::new(USER_DN).with_attr(format!("memberOf;range={range}"), values);
+        let fake = Arc::new(MockTransport::new().with_entry(page));
+        let client = LdapClient::with_transport(config(), fake.clone()).expect("client");
+        let mut options = GroupQueryOptions::member_of("memberOf", false);
+        options.max_groups = max;
+        let result = client.user_groups(&user, &options).await.expect("groups");
+        assert_eq!(
+            (result.dns.len(), fake.recorded_searches().len(), result.truncated),
+            (count, reads, truncated),
+            "{range}"
+        );
+    }
+}
